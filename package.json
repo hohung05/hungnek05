@@ -1,0 +1,22 @@
+{
+  "name": "mochipoly",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MochiPoly - Cute mobile-first Monopoly Classic (Hasbro Gaming C1009) multiplayer web game",
+  "scripts": {
+    "install:all": "npm install && npm --prefix client install",
+    "dev:server": "node server/index.js",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "start": "node server/index.js",
+    "test": "node --test server/engine.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
