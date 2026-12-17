@@ -7,6 +7,7 @@ import {
   JAIL_FINE,
   RAILROAD_RENTS,
   TILES,
+  UTILITY_MULTIPLIERS,
   getMortgageInterest,
   getUnmortgageCost,
   isOwnable,
@@ -32,6 +33,11 @@ export interface TitleDeedModalProps {
 }
 
 const LIGHT_HEADER_GROUPS = new Set(['lightblue', 'yellow']);
+const FAIL_CHECK: RuleCheck = { ok: false };
+
+function fmt(amount: number | undefined): string {
+  return `$${Math.round(amount ?? 0).toLocaleString('en-US')}`;
+}
 
 function getHeaderBg(tile: TileDef): { bg: string; light: boolean } {
   if (tile.group && GROUP_COLORS[tile.group]) {
@@ -46,13 +52,13 @@ function getHeaderBg(tile: TileDef): { bg: string; light: boolean } {
     case 'jail':
       return { bg: '#F3761D', light: false };
     case 'freeparking':
-      return { bg: '#FF9F68', light: true };
+      return { bg: '#FF9F43', light: true };
     case 'gotojail':
-      return { bg: '#3B6EA5', light: false };
+      return { bg: '#2B6CB0', light: false };
     case 'chance':
       return { bg: '#F7941D', light: false };
     case 'community':
-      return { bg: '#3B9AE1', light: false };
+      return { bg: '#2E86DE', light: false };
     case 'tax':
       return { bg: '#B5485D', light: false };
     default:
@@ -66,8 +72,6 @@ function getKicker(tile: TileDef): string {
   }
   return 'Ô ĐẶC BIỆT • HASBRO CLASSIC';
 }
-
-const FAIL_CHECK: RuleCheck = { ok: false };
 
 export function TitleDeedModal({
   tileIndex,
@@ -146,14 +150,14 @@ export function TitleDeedModal({
         return (
           <div className="mpb-deed-rule-note">
             Mỗi khi đi qua hoặc dừng lại ô <strong>GO (Xuất Phát)</strong>, bạn được
-            Ngân hàng thưởng ngay <strong>+${GO_SALARY}</strong>!
+            Ngân hàng thưởng ngay <strong>+{fmt(GO_SALARY)}</strong>!
           </div>
         );
       case 'tax':
         return (
           <div className="mpb-deed-rule-note">
             Dừng tại <strong>{tile.viLabel ?? tile.name}</strong>, bạn phải nộp{' '}
-            <strong>${tile.taxAmount}</strong> cho Ngân hàng theo chuẩn Hasbro Classic
+            <strong>{fmt(tile.taxAmount)}</strong> cho Ngân hàng theo chuẩn Hasbro Classic
             C1009.
             {game.rules.freeParkingPot && (
               <span> (Phòng này đang bật gom thuế vào Quỹ Đỗ Xe Miễn Phí.)</span>
@@ -168,10 +172,10 @@ export function TitleDeedModal({
             <ul>
               <li>
                 Tung được <strong>xúc xắc đôi</strong> (tối đa 3 lượt; lần thứ 3 vẫn
-                trượt sẽ bắt buộc nộp ${JAIL_FINE} và đi tiếp).
+                trượt sẽ bắt buộc nộp {fmt(JAIL_FINE)} và đi tiếp).
               </li>
               <li>
-                Nộp tiền bảo lãnh <strong>${JAIL_FINE}</strong> trước khi tung.
+                Nộp tiền bảo lãnh <strong>{fmt(JAIL_FINE)}</strong> trước khi tung.
               </li>
               <li>
                 Dùng thẻ <strong>Miễn Phí Ra Tù</strong> (Cơ Hội / Khí Vận).
@@ -184,7 +188,7 @@ export function TitleDeedModal({
         return (
           <div className="mpb-deed-rule-note">
             Đi thẳng vào <strong>Nhà Tù (ô #10)</strong>, kết thúc lượt ngay lập tức và{' '}
-            <strong>không</strong> nhận ${GO_SALARY} khi đi qua GO.
+            <strong>không</strong> nhận {fmt(GO_SALARY)} khi đi qua GO.
           </div>
         );
       case 'freeparking':
@@ -193,8 +197,7 @@ export function TitleDeedModal({
             {game.rules.freeParkingPot ? (
               <>
                 Ô nghỉ ngơi an toàn! Phòng này bật <strong>Quỹ Đỗ Xe Miễn Phí</strong>{' '}
-                — hiện đang có{' '}
-                <strong>${game.freeParkingPot.toLocaleString()}</strong> cho người dừng
+                — hiện đang có <strong>{fmt(game.freeParkingPot)}</strong> cho người dừng
                 lại.
               </>
             ) : (
@@ -235,8 +238,8 @@ export function TitleDeedModal({
       <div className="mpb-deed-card" onClick={(e) => e.stopPropagation()}>
         <div className="mpb-deed-inner">
           <div
-            className={`mpb-deed-header ${light ? 'is-light-text' : ''}`}
-            style={{ background: bg }}
+            className={`mpb-deed-header ${light ? 'is-light' : ''}`}
+            style={{ '--mpb-swatch': bg } as React.CSSProperties}
           >
             <button
               type="button"
@@ -244,7 +247,7 @@ export function TitleDeedModal({
               onClick={onClose}
               aria-label="Đóng"
             >
-              <X size={16} strokeWidth={2.8} />
+              <X size={16} strokeWidth={3} />
             </button>
             <div className="mpb-deed-kicker">{getKicker(tile)}</div>
             <div className="mpb-deed-name">{tile.name}</div>
@@ -271,23 +274,15 @@ export function TitleDeedModal({
                       </span>
                     </div>
                     {mortgaged ? (
-                      <span className="mpb-dock-badge mpb-dock-badge--coral">
-                        Đang thế chấp
-                      </span>
+                      <span className="mpb-badge mpb-badge--danger">Đang thế chấp</span>
                     ) : houses === 5 ? (
-                      <span className="mpb-dock-badge mpb-dock-badge--coral">
-                        1 Khách sạn
-                      </span>
+                      <span className="mpb-badge mpb-badge--danger">1 Khách sạn</span>
                     ) : houses > 0 ? (
-                      <span className="mpb-dock-badge mpb-dock-badge--mint">
-                        {houses} Nhà
-                      </span>
+                      <span className="mpb-badge mpb-badge--mint">{houses} Nhà</span>
                     ) : fullSet ? (
-                      <span className="mpb-dock-badge mpb-dock-badge--mint">
-                        Trọn bộ ×2
-                      </span>
+                      <span className="mpb-badge mpb-badge--mint">Trọn bộ ×2</span>
                     ) : (
-                      <span className="mpb-dock-badge">Đã sở hữu</span>
+                      <span className="mpb-badge mpb-badge--gold">Đã sở hữu</span>
                     )}
                   </>
                 ) : (
@@ -296,8 +291,8 @@ export function TitleDeedModal({
                     style={{ width: '100%', justifyContent: 'space-between' }}
                   >
                     <span>Chưa có chủ sở hữu</span>
-                    <span className="mpb-dock-badge mpb-dock-badge--mint">
-                      Giá ${tile.price}
+                    <span className="mpb-badge mpb-badge--mint mp-num">
+                      Giá {fmt(tile.price)}
                     </span>
                   </div>
                 )}
@@ -313,7 +308,7 @@ export function TitleDeedModal({
                     }`}
                   >
                     <span>Tiền thuê gốc</span>
-                    <span className="mpb-rent-row-val">${tile.rents[0]}</span>
+                    <span className="mpb-rent-row-val mp-num">{fmt(tile.rents[0])}</span>
                   </div>
                   <div
                     className={`mpb-rent-row ${
@@ -321,7 +316,7 @@ export function TitleDeedModal({
                     }`}
                   >
                     <span>Trọn bộ màu (2×)</span>
-                    <span className="mpb-rent-row-val">${tile.rents[0] * 2}</span>
+                    <span className="mpb-rent-row-val mp-num">{fmt(tile.rents[0] * 2)}</span>
                   </div>
                   <div className="mpb-rent-divider" />
                   {[1, 2, 3, 4].map((count) => (
@@ -332,7 +327,7 @@ export function TitleDeedModal({
                       }`}
                     >
                       <span>Với {count} Nhà</span>
-                      <span className="mpb-rent-row-val">${tile.rents![count]}</span>
+                      <span className="mpb-rent-row-val mp-num">{fmt(tile.rents![count])}</span>
                     </div>
                   ))}
                   <div
@@ -341,26 +336,26 @@ export function TitleDeedModal({
                     }`}
                   >
                     <span>Với Khách sạn</span>
-                    <span className="mpb-rent-row-val">${tile.rents[5]}</span>
+                    <span className="mpb-rent-row-val mp-num">{fmt(tile.rents[5])}</span>
                   </div>
                 </div>
 
                 <div className="mpb-deed-costs">
                   <div className="mpb-deed-cost-box">
                     <span className="mpb-deed-cost-lbl">Giá mua</span>
-                    <span className="mpb-deed-cost-val">${tile.price}</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(tile.price)}</span>
                   </div>
                   <div className="mpb-deed-cost-box">
                     <span className="mpb-deed-cost-lbl">Xây nhà / KS</span>
-                    <span className="mpb-deed-cost-val">${tile.houseCost}</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(tile.houseCost)}</span>
                   </div>
                   <div className="mpb-deed-cost-box">
                     <span className="mpb-deed-cost-lbl">Thế chấp</span>
-                    <span className="mpb-deed-cost-val">${tile.mortgage}</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(tile.mortgage)}</span>
                   </div>
                   <div className="mpb-deed-cost-box">
-                    <span className="mpb-deed-cost-lbl">Chuộc (+${mortgageInterest})</span>
-                    <span className="mpb-deed-cost-val">${unmortgageCost}</span>
+                    <span className="mpb-deed-cost-lbl">Chuộc (+{fmt(mortgageInterest)})</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(unmortgageCost)}</span>
                   </div>
                 </div>
               </>
@@ -379,7 +374,7 @@ export function TitleDeedModal({
                         }`}
                       >
                         <span>Sở hữu {count} Nhà Ga</span>
-                        <span className="mpb-rent-row-val">${rent}</span>
+                        <span className="mpb-rent-row-val mp-num">{fmt(rent)}</span>
                       </div>
                     );
                   })}
@@ -387,17 +382,17 @@ export function TitleDeedModal({
                 <div className="mpb-deed-costs">
                   <div className="mpb-deed-cost-box">
                     <span className="mpb-deed-cost-lbl">Giá mua</span>
-                    <span className="mpb-deed-cost-val">${tile.price}</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(tile.price)}</span>
                   </div>
                   <div className="mpb-deed-cost-box">
                     <span className="mpb-deed-cost-lbl">Thế chấp</span>
-                    <span className="mpb-deed-cost-val">${tile.mortgage}</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(tile.mortgage)}</span>
                   </div>
                   <div className="mpb-deed-cost-box" style={{ gridColumn: 'span 2' }}>
                     <span className="mpb-deed-cost-lbl">
-                      Giá chuộc (+10% = +${mortgageInterest})
+                      Giá chuộc (+10% = +{fmt(mortgageInterest)})
                     </span>
-                    <span className="mpb-deed-cost-val">${unmortgageCost}</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(unmortgageCost)}</span>
                   </div>
                 </div>
               </>
@@ -406,37 +401,35 @@ export function TitleDeedModal({
             {tile.type === 'utility' && (
               <>
                 <div className="mpb-rent-table">
-                  <div
-                    className={`mpb-rent-row ${
-                      owner && !mortgaged && utilOwnedCount === 1 ? 'is-active' : ''
-                    }`}
-                  >
-                    <span>Sở hữu 1 Tiện Ích</span>
-                    <span className="mpb-rent-row-val">4× xúc xắc</span>
-                  </div>
-                  <div
-                    className={`mpb-rent-row ${
-                      owner && !mortgaged && utilOwnedCount === 2 ? 'is-active' : ''
-                    }`}
-                  >
-                    <span>Sở hữu 2 Tiện Ích</span>
-                    <span className="mpb-rent-row-val">10× xúc xắc</span>
-                  </div>
+                  {UTILITY_MULTIPLIERS.map((mult, idx) => {
+                    const count = idx + 1;
+                    return (
+                      <div
+                        key={mult}
+                        className={`mpb-rent-row ${
+                          owner && !mortgaged && utilOwnedCount === count ? 'is-active' : ''
+                        }`}
+                      >
+                        <span>Sở hữu {count} Tiện Ích</span>
+                        <span className="mpb-rent-row-val">{mult}× xúc xắc</span>
+                      </div>
+                    );
+                  })}
                 </div>
                 <div className="mpb-deed-costs">
                   <div className="mpb-deed-cost-box">
                     <span className="mpb-deed-cost-lbl">Giá mua</span>
-                    <span className="mpb-deed-cost-val">${tile.price}</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(tile.price)}</span>
                   </div>
                   <div className="mpb-deed-cost-box">
                     <span className="mpb-deed-cost-lbl">Thế chấp</span>
-                    <span className="mpb-deed-cost-val">${tile.mortgage}</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(tile.mortgage)}</span>
                   </div>
                   <div className="mpb-deed-cost-box" style={{ gridColumn: 'span 2' }}>
                     <span className="mpb-deed-cost-lbl">
-                      Giá chuộc (+10% làm tròn lên = +${mortgageInterest})
+                      Giá chuộc (+10% làm tròn lên = +{fmt(mortgageInterest)})
                     </span>
-                    <span className="mpb-deed-cost-val">${unmortgageCost}</span>
+                    <span className="mpb-deed-cost-val mp-num">{fmt(unmortgageCost)}</span>
                   </div>
                 </div>
               </>
@@ -451,44 +444,44 @@ export function TitleDeedModal({
                     <>
                       <button
                         type="button"
-                        className="mpb-btn mpb-btn--sm mpb-btn-mint"
+                        className="mpb-jbtn mpb-jbtn--mint mpb-jbtn--sm"
                         disabled={!buildCheck.ok}
                         title={buildCheck.reason}
                         onClick={() =>
                           onAction({ type: 'BUILD_HOUSE', tileIndex: tile.index })
                         }
                       >
-                        <Plus size={14} strokeWidth={2.8} />
-                        {houses === 4 ? 'Xây KS' : 'Xây nhà'} (${tile.houseCost})
+                        <Plus size={14} strokeWidth={2.9} />
+                        {houses === 4 ? 'Xây KS' : 'Xây nhà'} ({fmt(tile.houseCost)})
                       </button>
                       <button
                         type="button"
-                        className="mpb-btn mpb-btn--sm mpb-btn-gold"
+                        className="mpb-jbtn mpb-jbtn--gold mpb-jbtn--sm"
                         disabled={!sellCheck.ok}
                         title={sellCheck.reason}
                         onClick={() =>
                           onAction({ type: 'SELL_HOUSE', tileIndex: tile.index })
                         }
                       >
-                        <Minus size={14} strokeWidth={2.8} />
-                        {houses === 5 ? 'Bán KS' : 'Bán nhà'} (+$
-                        {Math.floor((tile.houseCost ?? 0) / 2)})
+                        <Minus size={14} strokeWidth={2.9} />
+                        {houses === 5 ? 'Bán KS' : 'Bán nhà'} (+
+                        {fmt(Math.floor((tile.houseCost ?? 0) / 2))})
                       </button>
                     </>
                   )}
                   <button
                     type="button"
-                    className="mpb-btn mpb-btn--sm mpb-btn-danger"
+                    className="mpb-jbtn mpb-jbtn--coral mpb-jbtn--sm"
                     disabled={!mortgageCheck.ok}
                     title={mortgageCheck.reason}
                     onClick={() => onAction({ type: 'MORTGAGE', tileIndex: tile.index })}
                   >
                     <Lock size={13} strokeWidth={2.6} />
-                    Thế chấp (+${tile.mortgage})
+                    Thế chấp (+{fmt(tile.mortgage)})
                   </button>
                   <button
                     type="button"
-                    className="mpb-btn mpb-btn--sm mpb-btn-sky"
+                    className="mpb-jbtn mpb-jbtn--sky mpb-jbtn--sm"
                     disabled={!unmortgageCheck.ok}
                     title={unmortgageCheck.reason}
                     onClick={() =>
@@ -496,7 +489,7 @@ export function TitleDeedModal({
                     }
                   >
                     <Unlock size={13} strokeWidth={2.6} />
-                    Chuộc (-${unmortgageCost})
+                    Chuộc (-{fmt(unmortgageCost)})
                   </button>
                 </div>
                 {disabledHint && <div className="mpb-deed-hint">{disabledHint}</div>}

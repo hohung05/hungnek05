@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, Copy, LogOut, Share2, Wifi, X } from 'lucide-react';
 import type { TransportMode } from '../transport/types';
 import { QrCodeBox } from './QrCodeBox';
+import { soundEngine } from '../audio/soundEngine';
 
 export interface RoomShareModalProps {
   open: boolean;
@@ -84,6 +85,7 @@ export function RoomShareModal({
           : 'Đấu Bot (Offline)';
 
   const handleCopy = async () => {
+    soundEngine.play('click');
     const ok = await copyTextSafe(shareUrl);
     if (ok) {
       setCopied(true);
@@ -92,6 +94,7 @@ export function RoomShareModal({
   };
 
   const handleShare = async () => {
+    soundEngine.play('click');
     if (navigator.share) {
       try {
         await navigator.share({
@@ -112,10 +115,20 @@ export function RoomShareModal({
       <div className="mp-modal" onClick={(e) => e.stopPropagation()}>
         <div className="mp-modal-head">
           <h3 className="mp-sheet-title">Thông tin phòng</h3>
-          <button type="button" className="mp-close-btn" onClick={onClose} aria-label="Đóng">
+          <button
+            type="button"
+            className="mp-close-btn"
+            onClick={() => {
+              soundEngine.play('click');
+              onClose();
+            }}
+            aria-label="Đóng"
+          >
             <X size={16} strokeWidth={2.8} />
           </button>
         </div>
+
+        <div className="mp-modal-body">
 
         <span className="mp-mode-tag">
           <span
@@ -139,7 +152,10 @@ export function RoomShareModal({
               <button
                 type="button"
                 className={`mp-lan-pill ${useLan ? 'mp-lan-pill--active' : ''}`}
-                onClick={() => setUseLan((v) => !v)}
+                onClick={() => {
+                  soundEngine.play('click');
+                  setUseLan((v) => !v);
+                }}
               >
                 <Wifi size={13} />
                 <span className="mp-truncate">
@@ -195,6 +211,7 @@ export function RoomShareModal({
               </button>
             </div>
           )}
+        </div>
         </div>
       </div>
     </div>

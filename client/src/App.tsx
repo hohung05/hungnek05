@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, Briefcase, Grid2x2, ScrollText, Share2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { ArrowLeftRight, Briefcase, Grid2x2, ScrollText, Share2, WifiOff } from 'lucide-react';
 import type {
   AvatarConfig,
   ChatMessage,
@@ -17,7 +17,8 @@ import {
   GROUP_TILES,
   TILES,
 } from '@shared/boardData.js';
-import { DEFAULT_AVATAR, sanitizeAvatar } from '@shared/cosmetics.js';
+import { DEFAULT_AVATAR, getRingColor, sanitizeAvatar } from '@shared/cosmetics.js';
+import { getNetWorth } from '@shared/engine.js';
 import {
   createTransport,
   detectBackend,
@@ -173,6 +174,10 @@ function syncRoomUrl(code: string | null): void {
 
 const ALL_GROUP_KEYS: TileGroup[] = [...(COLOR_GROUPS as TileGroup[]), 'railroad', 'utility'];
 
+function fmtMoney(amount: number): string {
+  return amount.toLocaleString('en-US');
+}
+
 function getPlayerGroupDots(game: GameState, playerId: string): Array<{ group: TileGroup; full: boolean }> {
   const dots: Array<{ group: TileGroup; full: boolean }> = [];
   for (const g of ALL_GROUP_KEYS) {
@@ -216,6 +221,7 @@ export function App() {
   const [activeEmotes, setActiveEmotes] = useState<ActiveEmoteItem[]>([]);
   const [floatingTexts, setFloatingTexts] = useState<FloatingTextItem[]>([]);
   const [diceRolling, setDiceRolling] = useState(false);
+  const [boardAnimating, setBoardAnimating] = useState(false);
 
   const transportRef = useRef<GameTransport | null>(null);
   const activeTabRef = useRef<SheetTab>('board');
@@ -248,16 +254,27 @@ export function App() {
     []
   );
 
+  const clearAnimState = useCallback(() => {
+    if (diceTimerRef.current !== null) {
+      window.clearTimeout(diceTimerRef.current);
+      diceTimerRef.current = null;
+    }
+    setDiceRolling(false);
+    setBoardAnimating(false);
+  }, []);
+
   const triggerDiceRollAnim = useCallback(() => {
     setDiceRolling(true);
     soundEngine.play('diceShake');
     if (diceTimerRef.current !== null) {
       window.clearTimeout(diceTimerRef.current);
     }
+    // Safety fallback if 3D WebGL scene doesn't invoke onAnimatingChange(false)
     diceTimerRef.current = window.setTimeout(() => {
       setDiceRolling(false);
+      setBoardAnimating(false);
       diceTimerRef.current = null;
-    }, 520);
+    }, 4500);
   }, []);
 
   const disposeTransport = useCallback(() => {
@@ -275,6 +292,25 @@ export function App() {
         onState: (nextState) => {
           const hadRoom = roomRef.current !== null;
           roomRef.current = nextState;
+          if (nextState?.game && lastEventSeqRef.current !== null) {
+            const prevSeq = lastEventSeqRef.current;
+            const nextSeq = nextState.game.eventSeq ?? prevSeq;
+            const hasRollEv =
+              nextSeq > prevSeq &&
+              (nextState.game.recentEvents ?? []).some(
+                (ev) => ev.seq > prevSeq && (ev.kind === 'roll' || ev.kind === 'doubles')
+              );
+            const hasRollMove = Boolean(
+              nextSeq >= prevSeq &&
+                nextState.game.lastMove &&
+                nextState.game.lastMove.id !== lastMoveIdRef.current &&
+                nextState.game.lastMove.reason === 'roll'
+            );
+            if (hasRollEv || hasRollMove) {
+              // Batch with setRoom to avoid a 1-frame popup flash before effects run
+              setDiceRolling(true);
+            }
+          }
           setRoom(nextState);
           if (!nextState) {
             if (hadRoom) {
@@ -286,6 +322,7 @@ export function App() {
             setActiveTab('board');
             setSelectedTile(null);
             setShareOpen(false);
+            clearAnimState();
             lastEventSeqRef.current = null;
             lastMoveIdRef.current = null;
             lastPassTurnIdRef.current = null;
@@ -332,7 +369,7 @@ export function App() {
       transportRef.current = t;
       return t;
     },
-    [disposeTransport, myPlayerId, pushToast]
+    [clearAnimState, disposeTransport, myPlayerId, pushToast]
   );
 
   // Unlock Web Audio on first user gesture
@@ -402,6 +439,7 @@ export function App() {
     if (!game) {
       lastEventSeqRef.current = null;
       lastMoveIdRef.current = null;
+      clearAnimState();
       return;
     }
 
@@ -419,6 +457,7 @@ export function App() {
       lastEventSeqRef.current = nextSeq;
       lastMoveIdRef.current = game.lastMove?.id ?? null;
       lastPassTurnIdRef.current = null;
+      clearAnimState();
       return;
     }
 
@@ -435,7 +474,7 @@ export function App() {
     if (nextSeq > prevSeq) {
       lastEventSeqRef.current = nextSeq;
     }
-    if (events.some((ev) => ev.kind === 'roll')) {
+    if (events.some((ev) => ev.kind === 'roll' || ev.kind === 'doubles')) {
       shouldRollAnim = true;
     }
     if (shouldRollAnim) {
@@ -448,52 +487,58 @@ export function App() {
       const amt = typeof ev.amount === 'number' ? ev.amount : 0;
       switch (ev.kind) {
         case 'roll':
-          window.setTimeout(() => soundEngine.play('diceLand'), 380);
+          // Synced bounce & reveal SFX are emitted by GameBoard's 3D dice callbacks
           break;
         case 'doubles':
-          soundEngine.play('doubles');
+          // Doubles chime plays in onDiceSettled to avoid double-playing
           if (pid) pushFloatingText(pid, 'ĐÔI!', 'info');
           break;
         case 'pass_go':
           soundEngine.play('passGo');
-          if (pid) pushFloatingText(pid, `+$${amt || 200}`, 'good');
+          soundEngine.play('coinStream', { count: 5, volume: 0.65 });
+          if (pid) pushFloatingText(pid, `+$${fmtMoney(amt || 200)}`, 'good');
           break;
         case 'buy':
           soundEngine.play('buy');
-          if (pid && amt > 0) pushFloatingText(pid, `-$${amt}`, 'bad');
+          if (pid && amt > 0) pushFloatingText(pid, `-$${fmtMoney(amt)}`, 'bad');
           break;
         case 'cash_gain':
           soundEngine.play('coin');
-          if (pid && amt > 0) pushFloatingText(pid, `+$${amt}`, 'good');
+          if (pid && amt > 0) pushFloatingText(pid, `+$${fmtMoney(amt)}`, 'good');
           break;
         case 'rent':
           soundEngine.play('pay');
-          if (pid && amt > 0) pushFloatingText(pid, `-$${amt}`, 'bad');
-          if (ev.targetPlayerId && amt > 0) pushFloatingText(ev.targetPlayerId, `+$${amt}`, 'good');
+          soundEngine.play('coinStream', { count: 6, volume: 0.85 });
+          if (pid && amt > 0) pushFloatingText(pid, `-$${fmtMoney(amt)}`, 'bad');
+          if (ev.targetPlayerId && amt > 0) pushFloatingText(ev.targetPlayerId, `+$${fmtMoney(amt)}`, 'good');
           break;
         case 'tax':
+          soundEngine.play('pay');
+          soundEngine.play('coinStream', { count: 5, volume: 0.7 });
+          if (pid && amt > 0) pushFloatingText(pid, `-$${fmtMoney(amt)}`, 'bad');
+          break;
         case 'cash_loss':
           soundEngine.play('pay');
-          if (pid && amt > 0) pushFloatingText(pid, `-$${amt}`, 'bad');
+          if (pid && amt > 0) pushFloatingText(pid, `-$${fmtMoney(amt)}`, 'bad');
           break;
         case 'card':
           soundEngine.play('cardFlip');
           break;
         case 'build':
           soundEngine.play('build');
-          if (pid && amt > 0) pushFloatingText(pid, `-$${amt}`, 'info');
+          if (pid && amt > 0) pushFloatingText(pid, `-$${fmtMoney(amt)}`, 'info');
           break;
         case 'sell':
           soundEngine.play('sell');
-          if (pid && amt > 0) pushFloatingText(pid, `+$${amt}`, 'good');
+          if (pid && amt > 0) pushFloatingText(pid, `+$${fmtMoney(amt)}`, 'good');
           break;
         case 'mortgage':
           soundEngine.play('coin');
-          if (pid && amt > 0) pushFloatingText(pid, `+$${amt}`, 'good');
+          if (pid && amt > 0) pushFloatingText(pid, `+$${fmtMoney(amt)}`, 'good');
           break;
         case 'unmortgage':
           soundEngine.play('pay');
-          if (pid && amt > 0) pushFloatingText(pid, `-$${amt}`, 'bad');
+          if (pid && amt > 0) pushFloatingText(pid, `-$${fmtMoney(amt)}`, 'bad');
           break;
         case 'jail':
           soundEngine.play('jail');
@@ -508,7 +553,7 @@ export function App() {
           break;
         case 'auction_win':
           soundEngine.play('auctionWin');
-          if (pid && amt > 0) pushFloatingText(pid, `-$${amt}`, 'info');
+          if (pid && amt > 0) pushFloatingText(pid, `-$${fmtMoney(amt)}`, 'info');
           break;
         case 'trade_offer':
           soundEngine.play('tradeOffer');
@@ -532,7 +577,7 @@ export function App() {
           break;
       }
     }
-  }, [game, myPlayerId, passAndPlay, pushFloatingText, triggerDiceRollAnim]);
+  }, [clearAnimState, game, myPlayerId, passAndPlay, pushFloatingText, triggerDiceRollAnim]);
 
   // Determine current turn & effective player for Pass & Play
   const currentTurnPlayer = useMemo(() => {
@@ -678,6 +723,7 @@ export function App() {
     setSelectedTile(null);
     setShareOpen(false);
     setHomeError(null);
+    clearAnimState();
   };
 
   const handleAction = useCallback(
@@ -697,6 +743,41 @@ export function App() {
 
   const handleHopStep = useCallback((step: number) => {
     soundEngine.play('hop', { step });
+  }, []);
+
+  const handleDiceBounce = useCallback((idx: number) => {
+    soundEngine.play('diceBounce', { step: idx });
+  }, []);
+
+  const handleDiceSettled = useCallback(
+    ({ isDouble }: { dice: [number, number]; total: number; isDouble: boolean }) => {
+      setDiceRolling(false);
+      soundEngine.play('diceReveal', { isDouble });
+      if (isDouble) {
+        soundEngine.play('doubles');
+      }
+    },
+    []
+  );
+
+  const handleAnimatingChange = useCallback((animating: boolean) => {
+    setBoardAnimating(animating);
+    if (!animating) {
+      if (diceTimerRef.current !== null) {
+        window.clearTimeout(diceTimerRef.current);
+        diceTimerRef.current = null;
+      }
+      setDiceRolling(false);
+    } else {
+      if (diceTimerRef.current !== null) {
+        window.clearTimeout(diceTimerRef.current);
+      }
+      diceTimerRef.current = window.setTimeout(() => {
+        setDiceRolling(false);
+        setBoardAnimating(false);
+        diceTimerRef.current = null;
+      }, 4500);
+    }
   }, []);
 
   const isHost = Boolean(room && (room.hostId === myPlayerId || activeMode === 'local'));
@@ -740,6 +821,7 @@ export function App() {
             inviteCode={inviteCode}
             busy={busy}
             error={homeError}
+            hidePreview={wardrobeOpen}
             onClearError={() => setHomeError(null)}
             onToggleOnlineMode={() =>
               setOnlineMode((m) => (m === 'socket' ? 'peer' : 'socket'))
@@ -778,101 +860,8 @@ export function App() {
             onLeaveRoom={handleLeaveRoom}
           />
         ) : (
-          <div className="mp-game-shell">
-            {/* 1. Compact utility header */}
-            <header className="mp-hud-top">
-              <button
-                type="button"
-                className="mp-hud-room-pill"
-                onClick={() => {
-                  soundEngine.play('click');
-                  setShareOpen(true);
-                }}
-                aria-label="Mở thông tin và chia sẻ phòng"
-              >
-                <span className={`mp-dot ${hudDotClass}`} />
-                <span>{room.code}</span>
-                <Share2 size={12} strokeWidth={2.6} />
-              </button>
-
-              <div className="mp-hud-supply mp-num" title="Nhà xanh và khách sạn đỏ còn lại của Ngân hàng">
-                <span>🏠 {game.bankHouses}</span>
-                <span>🏨 {game.bankHotels}</span>
-              </div>
-
-              <AudioControls compact />
-            </header>
-
-            {/* 2. Compact horizontal Player Strip */}
-            <section className="mp-player-strip no-scrollbar" aria-label="Danh sách người chơi">
-              {game.players.map((p) => {
-                const isTurn = currentTurnPlayer?.id === p.id && game.phase !== 'finished';
-                const dots = getPlayerGroupDots(game, p.id);
-                const mood = p.bankrupt
-                  ? 'sad'
-                  : p.inJail
-                    ? 'jail'
-                    : isTurn
-                      ? 'happy'
-                      : 'idle';
-                const isMe = p.id === effectivePlayerId;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={`mp-pcard ${isTurn ? 'mp-pcard--turn' : ''} ${
-                      p.bankrupt ? 'mp-pcard--bankrupt' : ''
-                    }`}
-                    onClick={() => {
-                      soundEngine.play('click');
-                      setPortfolioTargetId(p.id);
-                      setActiveTab('portfolio');
-                    }}
-                  >
-                    <MascotAvatar
-                      avatar={p.avatar}
-                      size={34}
-                      showRing
-                      active={isTurn}
-                      mood={mood}
-                    />
-                    <div className="mp-pcard__info">
-                      <div className="mp-pcard__name">
-                        <span className="mp-truncate">
-                          {p.name}
-                          {isMe ? ' •' : ''}
-                        </span>
-                      </div>
-                      <div
-                        className={`mp-pcard__cash mp-num ${
-                          p.cash < 100 && !p.bankrupt ? 'mp-pcard__cash--low' : ''
-                        }`}
-                      >
-                        ${p.cash.toLocaleString('en-US')}
-                      </div>
-                      <div className="mp-pcard__groups">
-                        {dots.slice(0, 7).map((d) => (
-                          <span
-                            key={d.group}
-                            className={`mp-gdot ${d.full ? 'mp-gdot--full' : ''}`}
-                            style={{ background: GROUP_COLORS[d.group] }}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                    {p.bankrupt ? (
-                      <span className="mp-pcard__flag">PHÁ SẢN</span>
-                    ) : p.inJail ? (
-                      <span className="mp-pcard__flag mp-pcard__flag--jail">TÙ</span>
-                    ) : !p.connected && !p.isBot ? (
-                      <span className="mp-pcard__flag mp-pcard__flag--off">OFF</span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </section>
-
-            {/* 3. Flexible center GameBoard */}
+          <div className="mp-game">
+            {/* Full-bleed 3D WebGL GameBoard (z-index: 1) */}
             <main className="mp-board-stage">
               <GameBoard
                 game={game}
@@ -880,7 +869,7 @@ export function App() {
                 selectedTile={selectedTile}
                 onSelectTile={(idx) => {
                   if (TILES[idx]) {
-                    soundEngine.play('click');
+                    soundEngine.play('tileTap');
                     setSelectedTile(idx);
                   }
                 }}
@@ -888,105 +877,239 @@ export function App() {
                 activeEmotes={activeEmotes}
                 floatingTexts={floatingTexts}
                 onHopStep={handleHopStep}
+                onDiceBounce={handleDiceBounce}
+                onDiceSettled={handleDiceSettled}
+                onAnimatingChange={handleAnimatingChange}
               />
             </main>
 
-            {/* Pulsing Incoming Trade banner */}
-            {incomingTrades.length > 0 && activeTab !== 'trade' && (
-              <button
-                type="button"
-                className="mp-trade-alert"
-                onClick={() => {
-                  soundEngine.play('click');
-                  setActiveTab('trade');
-                }}
-              >
-                <span>
-                  🤝 Bạn có {incomingTrades.length} lời mời giao dịch đang chờ!
-                </span>
-                <span style={{ textDecoration: 'underline' }}>Xem ngay</span>
-              </button>
-            )}
+            {/* Floating Top HUD (z-index: 20; 60 when audio popover open) */}
+            <div className="mp-top-hud">
+              <header className="mp-hud-top">
+                <button
+                  type="button"
+                  className="mp-hud-room-pill"
+                  onClick={() => {
+                    soundEngine.play('click');
+                    setShareOpen(true);
+                  }}
+                  aria-label="Mở thông tin và chia sẻ phòng"
+                >
+                  <span className={`mp-dot ${hudDotClass}`} />
+                  <span>{room.code}</span>
+                  <Share2 size={12} strokeWidth={2.6} />
+                </button>
 
-            {/* 4. ActionDock */}
-            <div className="mp-dock-wrap">
-              <ActionDock
-                game={game}
-                myPlayerId={effectivePlayerId}
-                isMyTurn={isMyTurn}
-                passAndPlay={passAndPlay}
-                diceRolling={diceRolling}
-                onAction={handleAction}
-                onInspectTile={(idx) => {
-                  soundEngine.play('click');
-                  setSelectedTile(idx);
-                }}
-                onOpenPortfolio={() => {
-                  soundEngine.play('click');
-                  setPortfolioTargetId(effectivePlayerId);
-                  setActiveTab('portfolio');
-                }}
-                onOpenTrade={() => {
-                  soundEngine.play('click');
-                  setActiveTab('trade');
-                }}
-                onSendEmote={handleSendEmote}
-              />
+                <div
+                  className="mp-hud-supply mp-num"
+                  title="Lượt hiện tại • Nhà xanh và khách sạn đỏ còn lại của Ngân hàng"
+                >
+                  <span className="mp-hud-turn">Lượt {game.turnNumber}</span>
+                  <span className="mp-hud-sep" aria-hidden="true" />
+                  <span>🏠{game.bankHouses}</span>
+                  <span>🏨{game.bankHotels}</span>
+                </div>
+
+                <AudioControls compact />
+              </header>
+
+              {/* Glossy ZingPlay-style Player Cards */}
+              <section
+                className={`mp-player-strip no-scrollbar ${
+                  game.players.length === 2
+                    ? 'mp-player-strip--duo'
+                    : game.players.length === 3
+                      ? 'mp-player-strip--trio'
+                      : ''
+                }`}
+                aria-label="Danh sách người chơi"
+              >
+                {game.players.map((p, idx) => {
+                  const isTurn = currentTurnPlayer?.id === p.id && game.phase !== 'finished';
+                  const dots = getPlayerGroupDots(game, p.id);
+                  const mood = p.bankrupt
+                    ? 'sad'
+                    : p.inJail
+                      ? 'jail'
+                      : isTurn
+                        ? 'happy'
+                        : 'idle';
+                  const isMe = p.id === effectivePlayerId;
+                  const ring = getRingColor(p.avatar.ringColor);
+                  const netWorth = getNetWorth(game, p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`mp-pcard ${isTurn ? 'mp-pcard--turn' : ''} ${
+                        p.bankrupt ? 'mp-pcard--bankrupt' : ''
+                      }`}
+                      style={{ '--p-ring': ring.hex } as CSSProperties}
+                      onClick={() => {
+                        soundEngine.play('click');
+                        setPortfolioTargetId(p.id);
+                        setActiveTab('portfolio');
+                      }}
+                    >
+                      <div className="mp-pcard__avatar">
+                        <span className="mp-pcard__rank mp-num" aria-hidden="true">
+                          {idx + 1}
+                        </span>
+                        <MascotAvatar
+                          avatar={p.avatar}
+                          size={38}
+                          showRing
+                          active={isTurn}
+                          mood={mood}
+                        />
+                      </div>
+                      <div className="mp-pcard__info">
+                        <div className="mp-pcard__name">
+                          <span className="mp-truncate">
+                            {p.name}
+                            {isMe ? ' •' : ''}
+                          </span>
+                        </div>
+                        <div
+                          className={`mp-pcard__cash mp-num ${
+                            p.cash < 100 && !p.bankrupt ? 'mp-pcard__cash--low' : ''
+                          }`}
+                        >
+                          ${fmtMoney(p.cash)}
+                        </div>
+                        <div className="mp-pcard__nw mp-num">
+                          TS: ${fmtMoney(netWorth)}
+                        </div>
+                        <div className="mp-pcard__groups">
+                          {dots.slice(0, 7).map((d) => (
+                            <span
+                              key={d.group}
+                              className={`mp-gdot ${d.full ? 'mp-gdot--full' : ''}`}
+                              style={{ background: GROUP_COLORS[d.group] }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                      {p.bankrupt ? (
+                        <span className="mp-pcard__flag">PHÁ SẢN</span>
+                      ) : p.inJail ? (
+                        <span className="mp-pcard__flag mp-pcard__flag--jail">TÙ</span>
+                      ) : !p.connected && !p.isBot ? (
+                        <span className="mp-pcard__flag mp-pcard__flag--off">OFF</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </section>
+
+              {activeMode !== 'local' && connStatus !== 'connected' && (
+                <div className="mp-reconn-banner" role="status" aria-live="polite">
+                  <WifiOff size={13} strokeWidth={2.8} />
+                  <span>Đang chờ kết nối...</span>
+                </div>
+              )}
             </div>
 
-            {/* 5. Bottom 4-Tab Nav */}
-            <nav className="mp-bottom-nav" aria-label="Điều hướng chính">
-              <button
-                type="button"
-                className={`mp-nav-btn ${activeTab === 'board' ? 'is-active' : ''}`}
-                onClick={() => {
-                  soundEngine.play('click');
-                  setActiveTab('board');
-                }}
-              >
-                <Grid2x2 size={19} strokeWidth={2.4} />
-                <span>Bàn cờ</span>
-              </button>
-              <button
-                type="button"
-                className={`mp-nav-btn ${activeTab === 'portfolio' ? 'is-active' : ''}`}
-                onClick={() => {
-                  soundEngine.play('click');
-                  setPortfolioTargetId(effectivePlayerId);
-                  setActiveTab('portfolio');
-                }}
-              >
-                <Briefcase size={19} strokeWidth={2.4} />
-                <span>Tài sản</span>
-              </button>
-              <button
-                type="button"
-                className={`mp-nav-btn ${activeTab === 'trade' ? 'is-active' : ''}`}
-                onClick={() => {
-                  soundEngine.play('click');
-                  setActiveTab('trade');
-                }}
-              >
-                <ArrowLeftRight size={19} strokeWidth={2.4} />
-                <span>Giao dịch</span>
-                {incomingTrades.length > 0 && (
-                  <span className="mp-nav-badge mp-num">{incomingTrades.length}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                className={`mp-nav-btn ${activeTab === 'log' ? 'is-active' : ''}`}
-                onClick={() => {
-                  soundEngine.play('click');
-                  setUnreadChat(false);
-                  setActiveTab('log');
-                }}
-              >
-                <ScrollText size={19} strokeWidth={2.4} />
-                <span>Nhật ký</span>
-                {unreadChat && <span className="mp-nav-dot" aria-label="Có tin nhắn mới" />}
-              </button>
-            </nav>
+            {/* Floating Bottom HUD (z-index: 20) */}
+            <div className="mp-bottom-hud">
+              {/* Pulsing Incoming Trade banner */}
+              {incomingTrades.length > 0 && activeTab !== 'trade' && (
+                <button
+                  type="button"
+                  className="mp-trade-alert"
+                  onClick={() => {
+                    soundEngine.play('click');
+                    setActiveTab('trade');
+                  }}
+                >
+                  <span>
+                    🤝 Bạn có {incomingTrades.length} lời mời giao dịch đang chờ!
+                  </span>
+                  <span style={{ textDecoration: 'underline', flexShrink: 0 }}>Xem ngay</span>
+                </button>
+              )}
+
+              {/* Floating ActionDock */}
+              <div className="mp-dock-wrap">
+                <ActionDock
+                  game={game}
+                  myPlayerId={effectivePlayerId}
+                  isMyTurn={isMyTurn}
+                  passAndPlay={passAndPlay}
+                  diceRolling={diceRolling}
+                  diceAnimating={diceRolling || boardAnimating}
+                  onAction={handleAction}
+                  onInspectTile={(idx) => {
+                    soundEngine.play('tileTap');
+                    setSelectedTile(idx);
+                  }}
+                  onOpenPortfolio={() => {
+                    soundEngine.play('click');
+                    setPortfolioTargetId(effectivePlayerId);
+                    setActiveTab('portfolio');
+                  }}
+                  onOpenTrade={() => {
+                    soundEngine.play('click');
+                    setActiveTab('trade');
+                  }}
+                  onSendEmote={handleSendEmote}
+                />
+              </div>
+
+              {/* Curved Frosted Deep-Teal/Gold 4-Tab Nav */}
+              <nav className="mp-bottom-nav" aria-label="Điều hướng chính">
+                <button
+                  type="button"
+                  className={`mp-nav-btn ${activeTab === 'board' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    soundEngine.play('click');
+                    setActiveTab('board');
+                  }}
+                >
+                  <Grid2x2 size={19} strokeWidth={2.4} />
+                  <span>Bàn cờ</span>
+                </button>
+                <button
+                  type="button"
+                  className={`mp-nav-btn ${activeTab === 'portfolio' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    soundEngine.play('click');
+                    setPortfolioTargetId(effectivePlayerId);
+                    setActiveTab('portfolio');
+                  }}
+                >
+                  <Briefcase size={19} strokeWidth={2.4} />
+                  <span>Tài sản</span>
+                </button>
+                <button
+                  type="button"
+                  className={`mp-nav-btn ${activeTab === 'trade' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    soundEngine.play('click');
+                    setActiveTab('trade');
+                  }}
+                >
+                  <ArrowLeftRight size={19} strokeWidth={2.4} />
+                  <span>Giao dịch</span>
+                  {incomingTrades.length > 0 && (
+                    <span className="mp-nav-badge mp-num">{incomingTrades.length}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={`mp-nav-btn ${activeTab === 'log' ? 'is-active' : ''}`}
+                  onClick={() => {
+                    soundEngine.play('click');
+                    setUnreadChat(false);
+                    setActiveTab('log');
+                  }}
+                >
+                  <ScrollText size={19} strokeWidth={2.4} />
+                  <span>Nhật ký</span>
+                  {unreadChat && <span className="mp-nav-dot" aria-label="Có tin nhắn mới" />}
+                </button>
+              </nav>
+            </div>
 
             {/* Sheets & Modals */}
             <PortfolioSheet
@@ -1028,7 +1151,7 @@ export function App() {
             />
 
             <CardRevealModal
-              pendingCard={game.pendingCard}
+              pendingCard={diceRolling || boardAnimating ? null : game.pendingCard}
               players={game.players}
               canAck={canAckCard}
               onAck={() =>

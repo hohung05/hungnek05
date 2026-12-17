@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type CSSProperties, type FormEvent } from 'react';
 import {
   Bot,
   Check,
@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AvatarConfig, GameRules, RoomState } from '@shared/types';
-import { createRandomAvatar } from '@shared/cosmetics.js';
+import { createRandomAvatar, getRingColor } from '@shared/cosmetics.js';
 import type { TransportMode } from '../transport/types';
 import { AudioControls } from './AudioControls';
 import { MascotAvatar } from './MascotAvatar';
@@ -219,12 +219,14 @@ export function LobbyScreen({
               const isPBot = p.isBot;
               const isPHost = p.id === room.hostId;
               const canRemove = isHost && !isMe && (isPBot || !isPHost);
+              const ring = getRingColor(p.avatar.ringColor);
               return (
                 <div
                   key={p.id}
                   className={`mp-lobby-player ${isMe ? 'mp-lobby-player--me' : ''} ${
                     !p.connected && !isPBot ? 'mp-lobby-player--offline' : ''
                   }`}
+                  style={{ '--p-ring': ring.hex } as CSSProperties}
                 >
                   <MascotAvatar avatar={p.avatar} size={46} showRing active={isPHost} />
                   <div className="mp-lobby-player__meta">

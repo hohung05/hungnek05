@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { Bot, Pencil, PlusCircle, Smartphone, Sparkles, X } from 'lucide-react';
+import { Bot, PlusCircle, Smartphone, Sparkles, X } from 'lucide-react';
 import type { AvatarConfig } from '@shared/types';
 import type { TransportMode } from '../transport/types';
 import { AudioControls } from './AudioControls';
-import { MascotAvatar } from './MascotAvatar';
+import { Mascot3DPreview } from './Mascot3DPreview';
 import { soundEngine } from '../audio/soundEngine';
 
 export interface HomeScreenProps {
@@ -15,6 +15,7 @@ export interface HomeScreenProps {
   inviteCode: string | null;
   busy: boolean;
   error: string | null;
+  hidePreview?: boolean;
   onClearError: () => void;
   onToggleOnlineMode: () => void;
   onOpenWardrobe: () => void;
@@ -37,6 +38,64 @@ function getConnMeta(mode: TransportMode, available: boolean, checked: boolean) 
   };
 }
 
+function CloudSvg({ className }: { className: string }) {
+  return (
+    <svg className={className} viewBox="0 0 120 52" fill="none" aria-hidden="true">
+      <path
+        d="M24 46h72c11 0 19-7.5 19-16.8 0-8.6-7-15.6-16.2-16.5C95.4 5.5 87.5 1 78.2 1c-9.8 0-18.1 5.6-21 13.7-2.2-1-4.7-1.6-7.4-1.6-9.1 0-16.6 6.2-17.8 14.2C21.3 27.6 13 31.6 13 37.4 13 42.3 17.8 46 24 46Z"
+        fill="url(#mpCloudGrad)"
+      />
+      <defs>
+        <linearGradient id="mpCloudGrad" x1="60" y1="1" x2="60" y2="46" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#FFFFFF" stopOpacity="0.95" />
+          <stop offset="1" stopColor="#DDF9FC" stopOpacity="0.72" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
+function CoinMotif({ className, size = 24 }: { className: string; size?: number }) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 28 28" fill="none" aria-hidden="true">
+      <circle cx="14" cy="14" r="12" fill="url(#mpCoinG)" stroke="#7A4204" strokeWidth="2" />
+      <circle cx="14" cy="14" r="8.2" stroke="#FFF4B8" strokeWidth="1.4" strokeOpacity="0.85" />
+      <text
+        x="14"
+        y="18.2"
+        textAnchor="middle"
+        fill="#7A4204"
+        fontSize="12.5"
+        fontWeight="900"
+        fontFamily="Baloo 2, Nunito, sans-serif"
+      >
+        $
+      </text>
+      <defs>
+        <linearGradient id="mpCoinG" x1="6" y1="3" x2="22" y2="25" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#FFF4B0" />
+          <stop offset="0.52" stopColor="#FFC836" />
+          <stop offset="1" stopColor="#D98206" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
+function SparkleMotif({ className, size = 18 }: { className: string; size?: number }) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M12 1 Q12 9.5 23 12 Q12 14.5 12 23 Q12 14.5 1 12 Q12 9.5 12 1 Z"
+        fill="#FFF7C8"
+        stroke="#E69D14"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function HomeScreen({
   name,
   avatar,
@@ -46,6 +105,7 @@ export function HomeScreen({
   inviteCode,
   busy,
   error,
+  hidePreview = false,
   onClearError,
   onToggleOnlineMode,
   onOpenWardrobe,
@@ -67,7 +127,19 @@ export function HomeScreen({
   };
 
   return (
-    <div className="mp-screen-scroll mp-home">
+    <div className="mp-screen-scroll mp-home no-scrollbar">
+      {/* Sunlit tropical decorative layer */}
+      <div className="mp-home-decor" aria-hidden="true">
+        <div className="mp-home-sunbeams" />
+        <CloudSvg className="mp-home-cloud mp-home-cloud--a" />
+        <CloudSvg className="mp-home-cloud mp-home-cloud--b" />
+        <div className="mp-home-wave" />
+        <CoinMotif className="mp-home-motif mp-home-motif--1" size={26} />
+        <SparkleMotif className="mp-home-motif mp-home-motif--2" size={20} />
+        <SparkleMotif className="mp-home-motif mp-home-motif--3" size={16} />
+        <CoinMotif className="mp-home-motif mp-home-motif--4" size={22} />
+      </div>
+
       <header className="mp-home-top">
         <button
           type="button"
@@ -102,8 +174,7 @@ export function HomeScreen({
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button
                 type="button"
-                className="btn btn-mint"
-                style={{ padding: '8px 12px', fontSize: 13 }}
+                className="btn btn-mint btn-sm"
                 disabled={busy}
                 onClick={() => {
                   soundEngine.play('click');
@@ -117,8 +188,8 @@ export function HomeScreen({
                 aria-label="Ẩn lời mời"
                 onClick={onDismissInvite}
                 style={{
-                  background: 'rgba(255,255,255,0.7)',
-                  border: '1.5px solid var(--mp-ink)',
+                  background: 'rgba(255,255,255,0.82)',
+                  border: '1.5px solid var(--mp-bronze)',
                   borderRadius: 999,
                   width: 26,
                   height: 26,
@@ -136,27 +207,36 @@ export function HomeScreen({
         )}
 
         <section className="mp-hero">
-          <div className="mp-hero-badge">
-            <h1 className="mp-hero-title">MOCHIPOLY</h1>
+          <div className="mp-hero-emblem">
+            <div className="mp-hero-badge">
+              <h1 className="mp-hero-title">MOCHIPOLY</h1>
+            </div>
           </div>
-          <p className="mp-hero-sub">Cờ Tỉ Phú Chuẩn Hasbro Classic</p>
+          <p className="mp-hero-sub">Cờ Tỉ Phú 3D • Hasbro Classic</p>
         </section>
 
         <section className="mp-showcase">
-          <button
-            type="button"
-            className="mp-cushion"
-            onClick={() => {
-              soundEngine.play('click');
-              onOpenWardrobe();
-            }}
-            aria-label="Mở tủ đồ và tùy chỉnh nhân vật"
-          >
-            <MascotAvatar avatar={avatar} size={124} animated mood="happy" />
-            <span className="mp-cushion__edit" aria-hidden="true">
-              <Pencil size={14} strokeWidth={2.6} />
-            </span>
-          </button>
+          <div className="mp-showcase__stage">
+            <div className="mp-showcase__halo" aria-hidden="true" />
+            <div className="mp-showcase__pedestal" aria-hidden="true" />
+            <div className="mp-showcase__preview">
+              {!hidePreview ? (
+                <Mascot3DPreview
+                  avatar={avatar}
+                  size={168}
+                  mood="happy"
+                  interactive
+                  showHint
+                  onClick={() => {
+                    soundEngine.play('click');
+                    onOpenWardrobe();
+                  }}
+                />
+              ) : (
+                <div style={{ width: 168, height: 168 }} aria-hidden="true" />
+              )}
+            </div>
+          </div>
           <div className="mp-showcase__name mp-truncate">{name}</div>
           <button
             type="button"
@@ -166,8 +246,8 @@ export function HomeScreen({
               onOpenWardrobe();
             }}
           >
-            <Sparkles size={15} />
-            Tủ đồ &amp; Nhân vật ✨
+            <Sparkles size={15} strokeWidth={2.6} />
+            Tủ đồ &amp; Nhân vật
           </button>
         </section>
 

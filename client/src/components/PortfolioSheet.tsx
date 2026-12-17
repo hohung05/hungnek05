@@ -45,6 +45,10 @@ function checkRule(res: RuleCheck): RuleCheck {
   return res;
 }
 
+function fmt(amount: number | undefined): string {
+  return (amount ?? 0).toLocaleString('en-US');
+}
+
 export function PortfolioSheet({
   open,
   game,
@@ -220,9 +224,9 @@ export function PortfolioSheet({
                               </span>
                             )}
                             {tile.houseCost ? (
-                              <span>Xây ${tile.houseCost}</span>
+                              <span>Xây ${fmt(tile.houseCost)}</span>
                             ) : (
-                              <span>Giá ${tile.price}</span>
+                              <span>Giá ${fmt(tile.price)}</span>
                             )}
                           </span>
                         </button>
@@ -249,7 +253,7 @@ export function PortfolioSheet({
                                   disabled={!buildRes.ok}
                                   title={
                                     buildRes.reason ||
-                                    (houses === 4 ? 'Xây khách sạn' : `Xây nhà ($${tile.houseCost})`)
+                                    (houses === 4 ? 'Xây khách sạn' : `Xây nhà ($${fmt(tile.houseCost)})`)
                                   }
                                   aria-label={`Xây nhà trên ${tile.name}`}
                                   onClick={() => {
@@ -265,24 +269,24 @@ export function PortfolioSheet({
                                 type="button"
                                 className="mp-mini-btn mp-mini-btn--unmort mp-num"
                                 disabled={!unmortRes.ok}
-                                title={unmortRes.reason || `Chuộc lại $${unmortCost}`}
+                                title={unmortRes.reason || `Chuộc lại $${fmt(unmortCost)}`}
                                 onClick={() => {
                                   onAction({ type: 'UNMORTGAGE', tileIndex: idx }, myPlayerId);
                                 }}
                               >
-                                Chuộc ${unmortCost}
+                                Chuộc ${fmt(unmortCost)}
                               </button>
                             ) : (
                               <button
                                 type="button"
                                 className="mp-mini-btn mp-mini-btn--mort mp-num"
                                 disabled={!mortRes.ok}
-                                title={mortRes.reason || `Thế chấp nhận $${tile.mortgage}`}
+                                title={mortRes.reason || `Thế chấp nhận $${fmt(tile.mortgage)}`}
                                 onClick={() => {
                                   onAction({ type: 'MORTGAGE', tileIndex: idx }, myPlayerId);
                                 }}
                               >
-                                Cầm +${tile.mortgage}
+                                Cầm +${fmt(tile.mortgage)}
                               </button>
                             )}
                           </div>

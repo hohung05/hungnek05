@@ -18,6 +18,10 @@ export interface TradeSheetProps {
   onAction: (action: GameAction, actingPlayerId?: string) => void;
 }
 
+function fmt(amount: number): string {
+  return amount.toLocaleString('en-US');
+}
+
 function getTradableTiles(game: GameState, playerId: string): number[] {
   const result: number[] = [];
   for (let i = 0; i < TILES.length; i++) {
@@ -210,8 +214,8 @@ export function TradeSheet({
                       >
                         <MascotAvatar avatar={p.avatar} size={22} showRing />
                         <span>{p.name}</span>
-                        <span className="mp-num" style={{ color: '#157340', fontSize: 11 }}>
-                          ${p.cash}
+                        <span className="mp-num" style={{ color: '#0F6B38', fontSize: 11 }}>
+                          ${fmt(p.cash)}
                         </span>
                       </button>
                     ))}
@@ -222,8 +226,8 @@ export function TradeSheet({
                 <section className="mp-trade-box">
                   <div className="mp-trade-box__head">
                     <span>Bạn đưa ({me.name})</span>
-                    <span className="mp-num" style={{ color: '#157340' }}>
-                      Có ${me.cash}
+                    <span className="mp-num" style={{ color: '#0F6B38' }}>
+                      Có ${fmt(me.cash)}
                     </span>
                   </div>
                   <div className="mp-cash-row">
@@ -300,11 +304,11 @@ export function TradeSheet({
 
                 {/* Request */}
                 {target && (
-                  <section className="mp-trade-box" style={{ background: '#eef7ff' }}>
+                  <section className="mp-trade-box mp-trade-box--want">
                     <div className="mp-trade-box__head">
                       <span>Bạn muốn ({target.name})</span>
-                      <span className="mp-num" style={{ color: '#157340' }}>
-                        Có ${target.cash}
+                      <span className="mp-num" style={{ color: '#0F6B38' }}>
+                        Có ${fmt(target.cash)}
                       </span>
                     </div>
                     <div className="mp-cash-row">
@@ -395,9 +399,9 @@ export function TradeSheet({
                     <AlertTriangle size={15} style={{ flexShrink: 0 }} />
                     <span>
                       Có ô đang thế chấp (+10% lãi thế chấp ngay khi nhận):{' '}
-                      {requestMortInterest > 0 ? `bạn trả $${requestMortInterest}` : ''}
+                      {requestMortInterest > 0 ? `bạn trả $${fmt(requestMortInterest)}` : ''}
                       {requestMortInterest > 0 && offerMortInterest > 0 ? ', ' : ''}
-                      {offerMortInterest > 0 ? `${target?.name} trả $${offerMortInterest}` : ''}.
+                      {offerMortInterest > 0 ? `${target?.name} trả $${fmt(offerMortInterest)}` : ''}.
                     </span>
                   </div>
                 )}
@@ -437,8 +441,8 @@ export function TradeSheet({
                     <div className="mp-trade-col">
                       <div className="mp-trade-col__title">{fromP?.name} đưa:</div>
                       {trade.offerCash > 0 && (
-                        <strong className="mp-num" style={{ color: '#157340' }}>
-                          💵 ${trade.offerCash}
+                        <strong className="mp-num" style={{ color: '#0F6B38' }}>
+                          💵 ${fmt(trade.offerCash)}
                         </strong>
                       )}
                       {trade.offerJailCards > 0 && (
@@ -464,8 +468,8 @@ export function TradeSheet({
                     <div className="mp-trade-col">
                       <div className="mp-trade-col__title">{toP?.name} đưa:</div>
                       {trade.requestCash > 0 && (
-                        <strong className="mp-num" style={{ color: '#157340' }}>
-                          💵 ${trade.requestCash}
+                        <strong className="mp-num" style={{ color: '#0F6B38' }}>
+                          💵 ${fmt(trade.requestCash)}
                         </strong>
                       )}
                       {trade.requestJailCards > 0 && (

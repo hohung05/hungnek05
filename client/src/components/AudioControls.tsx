@@ -11,6 +11,7 @@ export interface AudioControlsProps {
 }
 
 const TRACKS: Array<{ id: BgmTrack; emoji: string; name: string; sub: string }> = [
+  { id: 'island', emoji: '🏝️', name: 'Đảo Tỉ Phú', sub: 'Sôi động • 114 BPM' },
   { id: 'sunny', emoji: '☀️', name: 'Thị Trấn Mochi', sub: 'Vui tươi • 106 BPM' },
   { id: 'starlight', emoji: '✨', name: 'Quán Cà Phê Sao', sub: 'Êm dịu • Waltz 3/4' },
 ];

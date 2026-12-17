@@ -27,6 +27,7 @@ import {
 import type { AvatarConfig } from '@shared/types.d.ts';
 import { soundEngine } from '../audio/soundEngine';
 import { MascotAvatar } from './MascotAvatar';
+import { Mascot3DPreview } from './Mascot3DPreview';
 
 export interface WardrobeModalProps {
   open: boolean;
@@ -202,7 +203,7 @@ export function WardrobeModal({
               </button>
               <button
                 type="button"
-                className="btn btn-cream btn-icon-sm"
+                className="mp-close-btn"
                 onClick={() => {
                   soundEngine.play('click');
                   onClose();
@@ -214,12 +215,12 @@ export function WardrobeModal({
             </div>
           </div>
 
-          {/* Pedestal + Animated Big Mascot */}
+          {/* Pedestal + Interactive 360° 3D Mascot */}
           <div className="mp-wardrobe-pedestal-wrap">
-            {activeTab !== 'ringColor' && <div className="mp-wardrobe-pedestal" />}
+            <div className="mp-wardrobe-pedestal" aria-hidden="true" />
 
             {sparkleKey > 0 && (
-              <div key={sparkleKey} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+              <div key={sparkleKey} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 3 }}>
                 {SPARKLE_VECTORS.map((sp, i) => (
                   <svg
                     key={i}
@@ -250,22 +251,22 @@ export function WardrobeModal({
               </div>
             )}
 
-            <div style={{ position: 'relative', zIndex: 1, marginTop: activeTab === 'ringColor' ? '2px' : '-4px' }}>
-              <MascotAvatar
+            <div style={{ position: 'relative', zIndex: 1 }}>
+              <Mascot3DPreview
                 avatar={draft}
-                size={156}
+                size={172}
                 mood={celebrating ? 'happy' : 'idle'}
-                showRing={activeTab === 'ringColor'}
-                active={activeTab === 'ringColor'}
-                animated
+                interactive
+                celebrateKey={sparkleKey}
+                showHint
               />
             </div>
           </div>
 
           {/* 1-Tap Combo Presets */}
           <div className="mp-wardrobe-presets no-scrollbar" aria-label="Combo gợi ý">
-            <span className="text-xs font-black text-soft shrink-0" style={{ paddingRight: '2px' }}>
-              Combo gợi ý:
+            <span className="mp-wardrobe-presets-label">
+              Combo gợi ý
             </span>
             {PRESETS.map((preset) => (
               <button
@@ -467,11 +468,11 @@ export function WardrobeModal({
         <div className="mp-wardrobe-footer">
           <button
             type="button"
-            className="btn btn-primary btn-lg btn-block"
+            className="btn btn-gold btn-lg btn-block"
             onClick={handleSave}
           >
             <Check size={19} strokeWidth={3} />
-            Lưu trang phục ✨
+            Lưu trang phục
           </button>
         </div>
       </div>

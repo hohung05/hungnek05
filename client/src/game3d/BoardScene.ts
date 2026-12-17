@@ -1,0 +1,1512 @@
+import * as THREE from 'three';
+import { JAIL_INDEX } from '@shared/boardData.js';
+import { CARDS_BY_ID } from '@shared/cardsData.js';
+import { getRingColor } from '@shared/cosmetics.js';
+import type {
+  CardDeck,
+  GameEvent,
+  GameState,
+  MoveRecord,
+  PlayerState,
+} from '@shared/types';
+import {
+  BANK_ANCHOR,
+  CAMERA_DEFAULTS,
+  OCEAN_HORIZON_COLOR,
+  getOverviewCameraDistance,
+  getTileLayout,
+  getTokenSlotPosition,
+} from './constants';
+import { disposeTextureCache } from './textures';
+import {
+  createWorldEnvironment,
+  type TileHighlightMode,
+  type WorldEnvironment,
+} from './environment';
+import { createBuildingManager, type BuildingManager } from './buildings';
+import { createDicePair, type DicePair } from './dice3d';
+import { createEffectsManager, type EffectsManager } from './effects';
+import {
+  createMascotRig,
+  getAvatarKey,
+  type MascotMood,
+  type MascotRig,
+} from './mascotMesh';
+
+export interface DiceRevealInfo {
+  dice: [number, number];
+  total: number;
+  isDouble: boolean;
+}
+
+export type BoardAudioEvent = 'build' | 'diceBounce' | 'hop';
+
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
+
+export interface BoardSceneOptions {
+  container: HTMLElement;
+  onSelectTile?: (tileIndex: number) => void;
+  onDiceBounce?: (bounceIndex: number) => void;
+  onDiceReveal?: (info: DiceRevealInfo) => void;
+  onHopStep?: (step: number, tileIndex: number) => void;
+  onAudioEvent?: (
+    event: BoardAudioEvent,
+    payload?: { step?: number; isHotel?: boolean }
+  ) => void;
+  onCameraModeChange?: (mode: 'auto' | 'manual') => void;
+  onAnimatingChange?: (animating: boolean) => void;
+  onFrameProject?: (
+    projectPlayer: (playerId: string) => ScreenPoint | null
+  ) => void;
+  onDisplayTileChange?: (tileIndex: number) => void;
+  onDraggingChange?: (dragging: boolean) => void;
+  onContextLost?: () => void;
+}
+
+type CameraMode = 'intro' | 'overview' | 'roll' | 'follow' | 'buy' | 'manual';
+
+interface PointerTrack {
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+}
+
+const AZIMUTH = Math.PI / 4; // Camera along (+1, +y, +1) -> 45° diamond
+const COS_AZ = Math.cos(AZIMUTH);
+const SIN_AZ = Math.sin(AZIMUTH);
+// Screen-right and screen-up-along-ground unit vectors for AZIMUTH = 45°
+const CAM_RIGHT_X = Math.SQRT1_2;
+const CAM_RIGHT_Z = -Math.SQRT1_2;
+const CAM_FWD_X = -Math.SQRT1_2;
+const CAM_FWD_Z = -Math.SQRT1_2;
+
+const IDLE_FACE_YAW = Math.PI / 4; // Face mascots toward camera while standing idle
+const OVERVIEW_MARGIN_PORTRAIT = 1.04;
+const OVERVIEW_MARGIN_WIDE = 1.08;
+const INTRO_DURATION = 1.1;
+const TAP_MOVE_PX = 7;
+const DOUBLE_TAP_MS = 290;
+const DOUBLE_TAP_PX = 30;
+const PAN_CLAMP_RADIUS = 7.6;
+const MASCOT_BASE_SCALE = 0.84;
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function damp(current: number, target: number, lambda: number, dt: number): number {
+  return THREE.MathUtils.lerp(current, target, 1 - Math.exp(-lambda * dt));
+}
+
+function resolveDeckFromEvent(ev: GameEvent, game: GameState | null): CardDeck {
+  if (ev.cardId) {
+    const def = CARDS_BY_ID[ev.cardId];
+    if (def?.deck === 'chance' || def?.deck === 'community') return def.deck;
+    if (ev.cardId.startsWith('chance')) return 'chance';
+    if (ev.cardId.startsWith('community')) return 'community';
+  }
+  if (game?.pendingCard?.card.deck) return game.pendingCard.card.deck;
+  if (ev.tileIndex === 7 || ev.tileIndex === 22 || ev.tileIndex === 36) return 'chance';
+  return 'community';
+}
+
+export class BoardScene {
+  private readonly container: HTMLElement;
+  private readonly opts: BoardSceneOptions;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly env: WorldEnvironment;
+  private readonly buildings: BuildingManager;
+  private readonly dicePair: DicePair;
+  private readonly effects: EffectsManager;
+  private readonly mascotGroup: THREE.Group;
+  private readonly hitMeshes: THREE.Mesh[];
+  private readonly resizeObserver: ResizeObserver;
+
+  private readonly rigs = new Map<string, MascotRig>();
+  private readonly displayTileByPlayer = new Map<string, number>();
+  private readonly targetScaleByPlayer = new Map<string, number>();
+  private readonly hoppingPlayers = new Set<string>();
+  private readonly waitingForDicePlayers = new Set<string>();
+  private readonly moveTokenByPlayer = new Map<string, number>();
+  private readonly tileOwnerCache = new Array<string>(40).fill('');
+  private readonly tileHighlightCache = new Array<TileHighlightMode>(40).fill('none');
+  private readonly timers = new Set<number>();
+
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly ndc = new THREE.Vector2();
+  private readonly projVec = new THREE.Vector3();
+  private readonly tmpVec = new THREE.Vector3();
+
+  private readonly pointers = new Map<number, PointerTrack>();
+  private primaryPointerId: number | null = null;
+  private isDragging = false;
+  private wasMultiTouch = false;
+  private pinchStartDist = 0;
+  private pinchStartCamDist = 30;
+  private lastTap: { time: number; x: number; y: number } | null = null;
+
+  private width = 390;
+  private height = 844;
+  private overviewDist = 52;
+  private mode: CameraMode = 'intro';
+  private lastReportedCamMode: 'auto' | 'manual' = 'auto';
+  private lastReportedAnimating = false;
+  private autoFollow = true;
+  private introElapsed = 0;
+  private followPlayerId: string | null = null;
+  private followReturnTimer: number | null = null;
+  private dimClearTimer: number | null = null;
+
+  private readonly curTarget = new THREE.Vector3(0, -0.3, 0);
+  private readonly goalTarget = new THREE.Vector3(0, -0.3, 0);
+  private curDist = 68;
+  private goalDist = 52;
+  private curPitch = 1.08;
+  private goalPitch: number = CAMERA_DEFAULTS.overviewPitch;
+  private shakeIntensity = 0;
+  private zoomPulse = 0;
+
+  private latestGame: GameState | null = null;
+  private initialized = false;
+  private lastEventSeq = 0;
+  private lastMoveId: number | null = null;
+  private lastRollSeq = -1;
+  private activeRollToken = 0;
+  private selectedTile: number | null = null;
+  private targetTileIndex: number | null = null;
+  private lastReportedDisplayTile: number | null = null;
+
+  private rafId = 0;
+  private lastFrameMs = 0;
+  private elapsedSec = 0;
+  private disposed = false;
+
+  constructor(options: BoardSceneOptions) {
+    this.opts = options;
+    this.container = options.container;
+    this.width = Math.max(1, this.container.clientWidth || 390);
+    this.height = Math.max(1, this.container.clientHeight || 844);
+
+    // 1. Renderer
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(this.width, this.height, false);
+    this.container.appendChild(this.renderer.domElement);
+
+    const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 1);
+
+    // 2. Scene & tropical horizon fog
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(OCEAN_HORIZON_COLOR);
+    this.scene.fog = new THREE.FogExp2(OCEAN_HORIZON_COLOR, 0.004);
+
+    // 3. Camera
+    const aspect = this.width / this.height;
+    const initPitch = this.getOverviewPitch();
+    this.camera = new THREE.PerspectiveCamera(CAMERA_DEFAULTS.vFov, aspect, 0.5, 260);
+    this.overviewDist = getOverviewCameraDistance(
+      aspect,
+      CAMERA_DEFAULTS.vFov,
+      this.getOverviewMargin(),
+      initPitch
+    );
+    const introTarget = this.getOverviewTarget();
+    this.curTarget.copy(introTarget);
+    this.goalTarget.copy(introTarget);
+    this.curDist = this.overviewDist * 1.32;
+    this.goalDist = this.overviewDist;
+    this.curPitch = 1.08;
+    this.goalPitch = initPitch;
+
+    // 4. Sunlit tropical 3-point lighting
+    const hemi = new THREE.HemisphereLight(0xe8f9ff, 0x2b9eb3, 0.95);
+    hemi.position.set(0, 30, 0);
+    this.scene.add(hemi);
+
+    const isMobile =
+      this.width < 500 || (typeof window !== 'undefined' && window.innerWidth < 500);
+    const shadowSize = isMobile ? 1024 : 2048;
+
+    const sun = new THREE.DirectionalLight(0xfff4dc, 1.85);
+    sun.position.set(16, 28, 12);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
+    sun.shadow.camera.near = 4;
+    sun.shadow.camera.far = 76;
+    sun.shadow.camera.left = -14;
+    sun.shadow.camera.right = 14;
+    sun.shadow.camera.top = 14;
+    sun.shadow.camera.bottom = -14;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.03;
+    this.scene.add(sun);
+
+    // Soft cool-gold rim light from behind-left to pop chibi mascots & buildings
+    const rim = new THREE.DirectionalLight(0xffe9b5, 0.72);
+    rim.position.set(-16, 14, -10);
+    this.scene.add(rim);
+
+    // 5. World modules
+    this.env = createWorldEnvironment(maxAnisotropy);
+    this.scene.add(this.env.group);
+    this.hitMeshes = this.env.tiles.map((t) => t.hitMesh);
+
+    this.buildings = createBuildingManager({
+      onPop: (tileIndex, isHotel) => this.handleBuildingPop(tileIndex, isHotel),
+    });
+    this.scene.add(this.buildings.group);
+
+    this.dicePair = createDicePair('ruby', maxAnisotropy);
+    this.scene.add(this.dicePair.group);
+
+    this.effects = createEffectsManager();
+    this.scene.add(this.effects.group);
+
+    this.mascotGroup = new THREE.Group();
+    this.mascotGroup.name = 'mascots';
+    this.scene.add(this.mascotGroup);
+
+    // 6. Resize & input listeners
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(this.container);
+
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('pointermove', this.handlePointerMove);
+    dom.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('pointercancel', this.handlePointerUp);
+    dom.addEventListener('wheel', this.handleWheel, { passive: false });
+    dom.addEventListener('webglcontextlost', this.handleContextLost, false);
+
+    // Apply initial camera transform & start loop
+    this.applyCameraTransform();
+    this.lastFrameMs = performance.now();
+    this.rafId = window.requestAnimationFrame(this.animate);
+  }
+
+  // ---- Public API ----
+
+  public syncGame(game: GameState): void {
+    if (this.disposed) return;
+    this.latestGame = game;
+
+    // 1. Ensure mascot rigs exist & update avatars / metadata
+    this.syncMascotRigs(game);
+
+    // 2. Sync tile ownership & mortgaged visuals
+    this.syncTileOwners(game);
+
+    // 3. Sync 3D houses & hotels
+    this.buildings.sync(game.properties, game.players);
+
+    const nextSeq = game.eventSeq ?? 0;
+
+    // 4. Initial mount baseline (no replay of historical events/rolls)
+    if (!this.initialized) {
+      this.initialized = true;
+      this.lastEventSeq = nextSeq;
+      this.lastMoveId = game.lastMove?.id ?? null;
+      for (const p of game.players) {
+        this.displayTileByPlayer.set(p.id, p.position);
+      }
+      this.placeAllStaticMascots(game, true);
+      if (game.dice) {
+        this.dicePair.setIdleValues(game.dice);
+      }
+      this.refreshTileHighlights(game);
+      this.reportDisplayTile(game);
+      return;
+    }
+
+    // 5. Rematch reset detection
+    if (nextSeq < this.lastEventSeq) {
+      this.resetTransientAnimations();
+      this.lastEventSeq = nextSeq;
+      this.lastMoveId = game.lastMove?.id ?? null;
+      this.lastRollSeq = -1;
+      for (const p of game.players) {
+        this.displayTileByPlayer.set(p.id, p.position);
+        const rig = this.rigs.get(p.id);
+        rig?.setInJail(p.inJail);
+        rig?.setMood(p.bankrupt ? 'sad' : p.inJail ? 'jail' : 'idle');
+      }
+      this.placeAllStaticMascots(game, true);
+      this.dicePair.setIdleValues(game.dice ?? null);
+      this.updateAnimatingState();
+      if (this.autoFollow) {
+        this.setCameraMode('overview');
+      }
+      this.refreshTileHighlights(game);
+      this.reportDisplayTile(game);
+      return;
+    }
+
+    // 6. Collect new events
+    const newEvents: GameEvent[] =
+      nextSeq > this.lastEventSeq
+        ? (game.recentEvents ?? [])
+            .filter((ev) => ev.seq > this.lastEventSeq)
+            .sort((a, b) => a.seq - b.seq)
+        : [];
+    if (nextSeq > this.lastEventSeq) {
+      this.lastEventSeq = nextSeq;
+    }
+
+    // Detect any fresh dice roll (covers normal roll, doubles, 3rd-double jail, jail attempt, utility 10x)
+    const rollEvent = [...newEvents]
+      .reverse()
+      .find(
+        (ev) =>
+          (ev.kind === 'roll' || ev.kind === 'doubles') &&
+          Array.isArray(ev.dice) &&
+          ev.dice.length === 2 &&
+          ev.seq !== this.lastRollSeq
+      );
+
+    // Detect fresh movement
+    let newMove: MoveRecord | null = null;
+    if (game.lastMove && game.lastMove.id !== this.lastMoveId) {
+      newMove = game.lastMove;
+      this.lastMoveId = game.lastMove.id;
+    }
+
+    // Split events into immediate vs deferred-until-arrival
+    const immediateEvents: GameEvent[] = [];
+    const deferredEvents: GameEvent[] = [];
+    const hasArrivalAnimation = Boolean(rollEvent || newMove);
+
+    for (const ev of newEvents) {
+      if (ev.kind === 'buy' || ev.kind === 'auction_win' || !hasArrivalAnimation) {
+        immediateEvents.push(ev);
+      } else {
+        deferredEvents.push(ev);
+      }
+    }
+
+    if (immediateEvents.length > 0) {
+      this.playEventEffects(immediateEvents);
+    }
+
+    // 7. Sequence roll -> settle -> hop/jail
+    if (rollEvent && rollEvent.dice) {
+      this.lastRollSeq = rollEvent.seq;
+      const dice: [number, number] = [rollEvent.dice[0], rollEvent.dice[1]];
+      const rollToken = ++this.activeRollToken;
+      this.clearTimer(this.followReturnTimer);
+      this.followReturnTimer = null;
+
+      // Clear any stale holds from an invalidated earlier roll token before starting this roll
+      this.waitingForDicePlayers.clear();
+
+      // Hold the moving mascot at its current tile while the 3D dice toss
+      const heldPlayerId = newMove?.playerId ?? rollEvent.playerId ?? null;
+      if (heldPlayerId && newMove) {
+        this.cancelPlayerMove(heldPlayerId);
+        this.waitingForDicePlayers.add(heldPlayerId);
+        if (!this.displayTileByPlayer.has(heldPlayerId)) {
+          this.displayTileByPlayer.set(heldPlayerId, newMove.from);
+        }
+      }
+
+      if (this.autoFollow) {
+        this.setCameraMode('roll');
+      }
+
+      this.dicePair.roll(dice, {
+        onBounce: (idx, pos) => {
+          if (this.disposed) return;
+          this.addShake(idx === 0 ? 0.14 : 0.08);
+          this.effects.spawnShockwave(pos.x, 0.04, pos.z, '#ffd666', 1.65, 0.42);
+          this.opts.onDiceBounce?.(idx);
+          this.opts.onAudioEvent?.('diceBounce', { step: idx });
+        },
+        onComplete: (values) => {
+          if (this.disposed || rollToken !== this.activeRollToken) return;
+          const total = values[0] + values[1];
+          const isDouble = values[0] === values[1];
+
+          this.opts.onDiceReveal?.({ dice: values, total, isDouble });
+
+          // Brief dramatic ZingPlay dim + radiant center sparkles
+          this.effects.setDimOverlay(0.32);
+          this.clearTimer(this.dimClearTimer);
+          this.dimClearTimer = this.scheduleTimer(() => {
+            this.effects.setDimOverlay(0);
+            this.dimClearTimer = null;
+          }, 650);
+
+          this.effects.spawnSparkles(
+            0,
+            0.7,
+            0,
+            isDouble ? '#ffd43b' : '#fff3b8',
+            isDouble ? 30 : 18,
+            isDouble ? 3.2 : 2.1
+          );
+          if (isDouble) {
+            this.effects.spawnShockwave(0, 0.06, 0, '#ffe066', 4.6, 0.72);
+          }
+
+          if (newMove) {
+            // Keep player in waitingForDicePlayers across the 240ms beat so animating never flashes false
+            this.waitingForDicePlayers.add(newMove.playerId);
+            this.setTargetTile(newMove.to, '#ffe066');
+            this.updateAnimatingState();
+            this.scheduleTimer(() => {
+              if (this.disposed || rollToken !== this.activeRollToken) return;
+              this.waitingForDicePlayers.delete(newMove!.playerId);
+              this.startMoveSequence(newMove!, deferredEvents);
+            }, 240);
+          } else {
+            if (heldPlayerId) this.waitingForDicePlayers.delete(heldPlayerId);
+            this.playEventEffects(deferredEvents);
+            if (this.latestGame) {
+              this.placeAllStaticMascots(this.latestGame, false);
+              this.refreshTileHighlights(this.latestGame);
+            }
+            this.updateAnimatingState();
+            this.scheduleReturnToOverview(950);
+          }
+        },
+      });
+      this.updateAnimatingState();
+    } else if (newMove) {
+      // Card move, backward move, or direct jail move without dice
+      if (newMove.reason === 'card' || newMove.reason === 'back') {
+        const fromTile = newMove.from;
+        const deck: CardDeck =
+          fromTile === 7 || fromTile === 22 || fromTile === 36 ? 'chance' : 'community';
+        this.env.pulseDeck(deck);
+      }
+      this.setTargetTile(newMove.to, newMove.reason === 'jail' ? '#ff5c77' : '#6ce5ff');
+      this.startMoveSequence(newMove, deferredEvents);
+    } else {
+      // Static update: keep mascots snapped & handle buy/auction framing transitions
+      this.placeAllStaticMascots(game, false);
+      if (
+        game.phase === 'buy_or_auction' &&
+        game.pendingBuyTile !== null &&
+        this.hoppingPlayers.size === 0 &&
+        this.waitingForDicePlayers.size === 0
+      ) {
+        this.setTargetTile(game.pendingBuyTile, '#ffe066');
+        if (this.autoFollow && this.mode !== 'manual' && this.mode !== 'intro') {
+          this.setCameraMode('buy');
+        }
+      } else if (
+        this.hoppingPlayers.size === 0 &&
+        this.waitingForDicePlayers.size === 0 &&
+        !this.dicePair.isRolling()
+      ) {
+        if (this.targetTileIndex !== null) {
+          this.setTargetTile(null);
+        }
+        if (this.mode === 'buy' && this.autoFollow) {
+          this.setCameraMode('overview');
+        }
+      }
+      if (!this.dicePair.isRolling() && game.dice) {
+        this.dicePair.setIdleValues(game.dice);
+      }
+    }
+
+    this.refreshTileHighlights(game);
+    this.reportDisplayTile(game);
+    this.updateAnimatingState();
+  }
+
+  public setSelectedTile(index: number | null): void {
+    if (this.selectedTile === index) return;
+    this.selectedTile = index;
+    if (this.latestGame) {
+      this.refreshTileHighlights(this.latestGame);
+    }
+  }
+
+  public addShake(intensity: number): void {
+    this.shakeIntensity = Math.min(0.65, Math.max(this.shakeIntensity, intensity));
+  }
+
+  public resetCamera(): void {
+    this.clearTimer(this.followReturnTimer);
+    this.followReturnTimer = null;
+    this.autoFollow = true;
+    this.followPlayerId = null;
+    this.setCameraMode('overview');
+  }
+
+  public toggleAutoFollow(): boolean {
+    this.autoFollow = !this.autoFollow;
+    if (this.autoFollow) {
+      if (this.mode === 'manual') {
+        this.setCameraMode('overview');
+      } else {
+        this.emitCameraMode('auto');
+      }
+    } else {
+      this.clearTimer(this.followReturnTimer);
+      this.followReturnTimer = null;
+      this.emitCameraMode('manual');
+    }
+    return this.autoFollow;
+  }
+
+  public isAutoFollow(): boolean {
+    return this.autoFollow;
+  }
+
+  public getPlayerScreenPos = (playerId: string): ScreenPoint | null => {
+    const rig = this.rigs.get(playerId);
+    if (!rig || !rig.group.visible) return null;
+    rig.getHeadWorldPosition(this.projVec);
+    this.projVec.project(this.camera);
+    if (this.projVec.z < -1 || this.projVec.z > 1) return null;
+    return {
+      x: (this.projVec.x * 0.5 + 0.5) * this.width,
+      y: (-this.projVec.y * 0.5 + 0.5) * this.height,
+    };
+  };
+
+  public getCenterScreenPos(): ScreenPoint {
+    this.projVec.set(0, 0.85, 0).project(this.camera);
+    return {
+      x: (this.projVec.x * 0.5 + 0.5) * this.width,
+      y: (-this.projVec.y * 0.5 + 0.5) * this.height,
+    };
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.activeRollToken += 1;
+
+    window.cancelAnimationFrame(this.rafId);
+    for (const id of this.timers) {
+      window.clearTimeout(id);
+    }
+    this.timers.clear();
+
+    this.resizeObserver.disconnect();
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('pointermove', this.handlePointerMove);
+    dom.removeEventListener('pointerup', this.handlePointerUp);
+    dom.removeEventListener('pointercancel', this.handlePointerUp);
+    dom.removeEventListener('wheel', this.handleWheel);
+    dom.removeEventListener('webglcontextlost', this.handleContextLost, false);
+
+    for (const rig of this.rigs.values()) {
+      this.mascotGroup.remove(rig.group);
+      rig.dispose();
+    }
+    this.rigs.clear();
+
+    this.env.dispose();
+    this.buildings.dispose();
+    this.dicePair.dispose();
+    this.effects.dispose();
+    disposeTextureCache();
+
+    this.renderer.dispose();
+    if (dom.parentElement === this.container) {
+      this.container.removeChild(dom);
+    }
+  }
+
+  // ---- Internal: Mascots & Board Sync ----
+
+  private syncMascotRigs(game: GameState): void {
+    const activeIds = new Set<string>();
+    const currentId = game.players[game.currentPlayerIndex]?.id ?? null;
+
+    for (const p of game.players) {
+      activeIds.add(p.id);
+      let rig = this.rigs.get(p.id);
+      if (!rig) {
+        rig = createMascotRig(p.avatar, {
+          scale: MASCOT_BASE_SCALE,
+          showPedestal: true,
+        });
+        const pos = getTokenSlotPosition(p.position, 0, 1, p.inJail);
+        rig.setPosition(pos.x, 0, pos.z);
+        rig.setTargetYaw(IDLE_FACE_YAW, true);
+        this.rigs.set(p.id, rig);
+        this.mascotGroup.add(rig.group);
+        this.displayTileByPlayer.set(p.id, p.position);
+        this.targetScaleByPlayer.set(p.id, 1);
+      } else if (rig.avatarKey !== getAvatarKey(p.avatar)) {
+        rig.setAvatar(p.avatar);
+      }
+
+      const isMoving =
+        this.hoppingPlayers.has(p.id) || this.waitingForDicePlayers.has(p.id);
+      rig.setActive(p.id === currentId && game.phase !== 'finished' && !p.bankrupt);
+      rig.setBankrupt(p.bankrupt);
+      if (!isMoving) {
+        rig.setInJail(p.inJail);
+        const mood: MascotMood = p.bankrupt
+          ? 'sad'
+          : p.inJail
+            ? 'jail'
+            : p.id === currentId && game.phase !== 'finished'
+              ? 'happy'
+              : 'idle';
+        rig.setMood(mood);
+      }
+    }
+
+    for (const [id, rig] of this.rigs.entries()) {
+      if (!activeIds.has(id)) {
+        this.mascotGroup.remove(rig.group);
+        rig.dispose();
+        this.rigs.delete(id);
+        this.displayTileByPlayer.delete(id);
+        this.targetScaleByPlayer.delete(id);
+        this.hoppingPlayers.delete(id);
+        this.waitingForDicePlayers.delete(id);
+      }
+    }
+  }
+
+  private placeAllStaticMascots(game: GameState, immediate: boolean): void {
+    const buckets = new Map<string, PlayerState[]>();
+
+    for (const p of game.players) {
+      if (p.bankrupt) continue;
+      const isAnimated =
+        this.hoppingPlayers.has(p.id) || this.waitingForDicePlayers.has(p.id);
+      const tileIdx = isAnimated
+        ? (this.displayTileByPlayer.get(p.id) ?? p.position)
+        : p.position;
+      if (!isAnimated) {
+        this.displayTileByPlayer.set(p.id, p.position);
+      }
+      const inJailBucket = tileIdx === JAIL_INDEX && p.inJail && !isAnimated;
+      const key = inJailBucket ? 'jail-in' : `t-${tileIdx}`;
+      const list = buckets.get(key);
+      if (list) list.push(p);
+      else buckets.set(key, [p]);
+    }
+
+    for (const [key, list] of buckets.entries()) {
+      const inJail = key === 'jail-in';
+      const tileIdx = inJail ? JAIL_INDEX : Number(key.slice(2));
+      const count = list.length;
+      const crowdScale = inJail
+        ? count >= 2
+          ? 0.72
+          : 0.88
+        : count >= 4
+          ? 0.72
+          : count >= 2
+            ? 0.84
+            : 1.0;
+
+      list.forEach((p, slot) => {
+        this.targetScaleByPlayer.set(p.id, crowdScale);
+        if (this.hoppingPlayers.has(p.id) || this.waitingForDicePlayers.has(p.id)) {
+          return;
+        }
+        const rig = this.rigs.get(p.id);
+        if (!rig) return;
+        const dest = getTokenSlotPosition(tileIdx, slot, count, inJail);
+        rig.getPosition(this.tmpVec);
+        const dist = Math.hypot(dest.x - this.tmpVec.x, dest.z - this.tmpVec.z);
+        if (immediate || dist > 0.015) {
+          rig.setPosition(dest.x, 0, dest.z);
+        }
+        if (immediate) {
+          rig.group.scale.setScalar(crowdScale);
+          rig.setTargetYaw(IDLE_FACE_YAW, true);
+        }
+      });
+    }
+  }
+
+  private getDestinationSlot(
+    playerId: string,
+    tileIndex: number,
+    inJail: boolean
+  ): { x: number; z: number } {
+    const game = this.latestGame;
+    if (!game) return getTokenSlotPosition(tileIndex, 0, 1, inJail);
+    const peers = game.players.filter((p) => {
+      if (p.bankrupt) return false;
+      const t =
+        p.id === playerId
+          ? tileIndex
+          : (this.displayTileByPlayer.get(p.id) ?? p.position);
+      if (t !== tileIndex) return false;
+      if (tileIndex === JAIL_INDEX) {
+        const peerJail = p.id === playerId ? inJail : p.inJail;
+        return peerJail === inJail;
+      }
+      return true;
+    });
+    const idx = Math.max(
+      0,
+      peers.findIndex((p) => p.id === playerId)
+    );
+    return getTokenSlotPosition(tileIndex, idx, Math.max(1, peers.length), inJail);
+  }
+
+  private syncTileOwners(game: GameState): void {
+    const colorByPlayer = new Map<string, string>();
+    for (const p of game.players) {
+      colorByPlayer.set(p.id, getRingColor(p.avatar.ringColor).hex);
+    }
+
+    for (let i = 0; i < 40; i++) {
+      const prop = game.properties[i];
+      const hex = prop?.ownerId ? (colorByPlayer.get(prop.ownerId) ?? null) : null;
+      const mortgaged = Boolean(prop?.mortgaged);
+      const cacheKey = `${hex ?? ''}|${mortgaged ? 1 : 0}`;
+      if (this.tileOwnerCache[i] !== cacheKey) {
+        this.tileOwnerCache[i] = cacheKey;
+        this.env.setTileOwner(i, hex, mortgaged);
+      }
+    }
+  }
+
+  private refreshTileHighlights(game: GameState): void {
+    const current = game.players[game.currentPlayerIndex];
+    const activeTile =
+      current && !current.bankrupt
+        ? (this.displayTileByPlayer.get(current.id) ?? current.position)
+        : null;
+
+    for (let i = 0; i < 40; i++) {
+      let next: TileHighlightMode = 'none';
+      if (this.selectedTile === i) {
+        next = 'selected';
+      } else if (this.targetTileIndex === i) {
+        next = 'target';
+      } else if (activeTile === i) {
+        next = 'active';
+      }
+      if (this.tileHighlightCache[i] !== next) {
+        this.tileHighlightCache[i] = next;
+        this.env.setTileHighlight(i, next);
+      }
+    }
+  }
+
+  private setTargetTile(index: number | null, colorHex = '#ffe066'): void {
+    this.targetTileIndex = index;
+    this.effects.setTargetBeacon(index, colorHex);
+    if (this.latestGame) {
+      this.refreshTileHighlights(this.latestGame);
+    }
+  }
+
+  private reportDisplayTile(game: GameState): void {
+    const current = game.players[game.currentPlayerIndex];
+    if (!current) return;
+    const tileIdx = this.displayTileByPlayer.get(current.id) ?? current.position;
+    if (tileIdx !== this.lastReportedDisplayTile) {
+      this.lastReportedDisplayTile = tileIdx;
+      this.opts.onDisplayTileChange?.(tileIdx);
+    }
+  }
+
+  // ---- Internal: Move & Event FX ----
+
+  private cancelPlayerMove(playerId: string): void {
+    this.moveTokenByPlayer.set(playerId, (this.moveTokenByPlayer.get(playerId) ?? 0) + 1);
+    this.hoppingPlayers.delete(playerId);
+    this.waitingForDicePlayers.delete(playerId);
+  }
+
+  private resetTransientAnimations(): void {
+    this.activeRollToken += 1;
+    for (const pid of this.rigs.keys()) {
+      this.cancelPlayerMove(pid);
+    }
+    this.clearTimer(this.followReturnTimer);
+    this.followReturnTimer = null;
+    this.clearTimer(this.dimClearTimer);
+    this.dimClearTimer = null;
+    this.effects.setDimOverlay(0);
+    this.setTargetTile(null);
+    this.followPlayerId = null;
+    this.updateAnimatingState();
+  }
+
+  private updateAnimatingState(): void {
+    const next =
+      this.dicePair.isRolling() ||
+      this.waitingForDicePlayers.size > 0 ||
+      this.hoppingPlayers.size > 0;
+    if (next !== this.lastReportedAnimating) {
+      this.lastReportedAnimating = next;
+      this.opts.onAnimatingChange?.(next);
+    }
+  }
+
+  private startMoveSequence(move: MoveRecord, deferredEvents: GameEvent[]): void {
+    const pid = move.playerId;
+    const rig = this.rigs.get(pid);
+    if (!rig) {
+      this.playEventEffects(deferredEvents);
+      this.updateAnimatingState();
+      return;
+    }
+
+    const token = (this.moveTokenByPlayer.get(pid) ?? 0) + 1;
+    this.moveTokenByPlayer.set(pid, token);
+    this.hoppingPlayers.add(pid);
+    this.targetScaleByPlayer.set(pid, 1.0);
+    rig.setInJail(false);
+    this.updateAnimatingState();
+
+    if (this.autoFollow) {
+      this.followPlayerId = pid;
+      this.setCameraMode('follow');
+    }
+
+    const finishMove = () => {
+      if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
+      this.hoppingPlayers.delete(pid);
+      this.displayTileByPlayer.set(pid, move.to);
+
+      const game = this.latestGame;
+      const player = game?.players.find((p) => p.id === pid);
+      if (player) {
+        rig.setInJail(player.inJail);
+      }
+      rig.setTargetYaw(IDLE_FACE_YAW);
+
+      if (game) {
+        this.placeAllStaticMascots(game, false);
+        this.reportDisplayTile(game);
+      }
+
+      if (deferredEvents.length > 0) {
+        this.playEventEffects(deferredEvents);
+      }
+
+      if (game && game.phase === 'buy_or_auction' && game.pendingBuyTile === move.to) {
+        this.setTargetTile(move.to, '#ffe066');
+        if (this.autoFollow && this.mode !== 'manual') {
+          this.setCameraMode('buy');
+        }
+      } else {
+        this.setTargetTile(null);
+        this.scheduleReturnToOverview(900);
+      }
+
+      if (game) {
+        this.refreshTileHighlights(game);
+      }
+      this.updateAnimatingState();
+    };
+
+    // Dramatic glide straight into Jail cell
+    if (move.reason === 'jail') {
+      rig.getPosition(this.tmpVec);
+      const from = { x: this.tmpVec.x, z: this.tmpVec.z };
+      const dest = this.getDestinationSlot(pid, JAIL_INDEX, true);
+      rig.setMood('shock');
+      rig.triggerHop(from, dest, 0.5, 2.7, () => {
+        if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
+        this.env.triggerTileDip(JAIL_INDEX, 1.25);
+        this.effects.spawnJailBars(dest.x, dest.z, 1.2);
+        this.effects.spawnShockwave(dest.x, 0.05, dest.z, '#ff5c77', 2.2, 0.55);
+        rig.setInJail(true);
+        rig.triggerSad(1.15);
+        this.addShake(0.28);
+        this.opts.onHopStep?.(0, JAIL_INDEX);
+        finishMove();
+      });
+      return;
+    }
+
+    const steps = move.steps && move.steps.length > 0 ? move.steps : [move.to];
+    const stepSec =
+      steps.length > 10
+        ? Math.max(0.068, Math.min(0.165, 1.8 / steps.length))
+        : 0.165;
+    const arcHeight = stepSec < 0.1 ? 0.58 : 0.88;
+
+    const runStep = (idx: number) => {
+      if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
+      const tileIdx = steps[idx];
+      const isFinal = idx === steps.length - 1;
+      rig.getPosition(this.tmpVec);
+      const from = { x: this.tmpVec.x, z: this.tmpVec.z };
+      const dest = isFinal
+        ? this.getDestinationSlot(pid, tileIdx, false)
+        : getTokenSlotPosition(tileIdx, 0, 1, false);
+
+      rig.triggerHop(from, dest, stepSec, arcHeight, () => {
+        if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
+        this.displayTileByPlayer.set(pid, tileIdx);
+        this.env.triggerTileDip(tileIdx, isFinal ? 1.05 : 0.78);
+        this.effects.spawnShockwave(dest.x, 0.03, dest.z, '#fff7dc', 1.15, 0.3);
+        this.opts.onHopStep?.(idx, tileIdx);
+        this.opts.onAudioEvent?.('hop', { step: idx });
+
+        if (tileIdx === 0 && move.passedGo) {
+          this.effects.spawnSparkles(dest.x, 0.75, dest.z, '#ffd43b', 18, 1.9);
+        }
+
+        if (this.latestGame) {
+          this.refreshTileHighlights(this.latestGame);
+          this.reportDisplayTile(this.latestGame);
+        }
+
+        if (isFinal) {
+          finishMove();
+        } else {
+          runStep(idx + 1);
+        }
+      });
+    };
+
+    runStep(0);
+  }
+
+  private getPlayerAnchor(playerId: string | undefined): { x: number; y: number; z: number } {
+    if (playerId) {
+      const rig = this.rigs.get(playerId);
+      if (rig) {
+        rig.getPosition(this.tmpVec);
+        return { x: this.tmpVec.x, y: 0.75, z: this.tmpVec.z };
+      }
+      const p = this.latestGame?.players.find((pl) => pl.id === playerId);
+      if (p) {
+        const l = getTileLayout(p.position);
+        return { x: l.x, y: 0.75, z: l.z };
+      }
+    }
+    return { x: BANK_ANCHOR.x, y: BANK_ANCHOR.y + 0.4, z: BANK_ANCHOR.z };
+  }
+
+  private playEventEffects(events: GameEvent[]): void {
+    const game = this.latestGame;
+    for (const ev of events) {
+      const rig = ev.playerId ? this.rigs.get(ev.playerId) : undefined;
+      switch (ev.kind) {
+        case 'buy':
+        case 'auction_win': {
+          const pos = this.getPlayerAnchor(ev.playerId);
+          rig?.triggerCelebrate(0.9);
+          this.effects.spawnSparkles(pos.x, 0.9, pos.z, '#ffd43b', 20, 2.0);
+          if (typeof ev.tileIndex === 'number') {
+            const tl = getTileLayout(ev.tileIndex);
+            this.effects.spawnShockwave(tl.x, 0.05, tl.z, '#52e38f', 2.1, 0.5);
+          }
+          this.effects.spawnCoinStream(pos, BANK_ANCHOR, 10);
+          break;
+        }
+        case 'pass_go':
+        case 'cash_gain': {
+          const pos = this.getPlayerAnchor(ev.playerId);
+          rig?.triggerCelebrate(0.75);
+          this.effects.spawnSparkles(pos.x, 0.95, pos.z, '#ffe066', 18, 1.8);
+          this.effects.spawnCoinStream(BANK_ANCHOR, pos, 10);
+          break;
+        }
+        case 'rent': {
+          const fromPos = this.getPlayerAnchor(ev.playerId);
+          const toPos = ev.targetPlayerId
+            ? this.getPlayerAnchor(ev.targetPlayerId)
+            : BANK_ANCHOR;
+          rig?.triggerSad(0.85);
+          const receiverRig = ev.targetPlayerId
+            ? this.rigs.get(ev.targetPlayerId)
+            : undefined;
+          receiverRig?.triggerCelebrate(0.75);
+          const amt = ev.amount ?? 50;
+          const count = clamp(Math.round(amt / 30) + 5, 6, 18);
+          this.effects.spawnCoinStream(fromPos, toPos, count);
+          if (amt >= 200) {
+            this.addShake(0.28);
+          } else if (amt >= 80) {
+            this.addShake(0.14);
+          }
+          break;
+        }
+        case 'tax':
+        case 'cash_loss': {
+          const fromPos = this.getPlayerAnchor(ev.playerId);
+          const toPos = ev.targetPlayerId
+            ? this.getPlayerAnchor(ev.targetPlayerId)
+            : BANK_ANCHOR;
+          rig?.triggerSad(0.75);
+          this.effects.spawnCoinStream(fromPos, toPos, 8);
+          if ((ev.amount ?? 0) >= 150) {
+            this.addShake(0.16);
+          }
+          break;
+        }
+        case 'card': {
+          const deck = resolveDeckFromEvent(ev, game);
+          this.env.pulseDeck(deck);
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  }
+
+  private handleBuildingPop(tileIndex: number, isHotel: boolean): void {
+    const layout = getTileLayout(tileIndex);
+    this.effects.spawnSparkles(
+      layout.buildingAnchor.x,
+      isHotel ? 1.15 : 0.65,
+      layout.buildingAnchor.z,
+      isHotel ? '#ffcf40' : '#7ef2a6',
+      isHotel ? 28 : 16,
+      isHotel ? 2.4 : 1.5
+    );
+    this.effects.spawnShockwave(
+      layout.x,
+      0.05,
+      layout.z,
+      isHotel ? '#ff5c77' : '#3ee082',
+      isHotel ? 2.6 : 1.9,
+      0.55
+    );
+    this.addShake(0.08);
+    this.zoomPulse = Math.max(this.zoomPulse, isHotel ? 2.4 : 1.2);
+    this.opts.onAudioEvent?.('build', { isHotel });
+  }
+
+  // ---- Internal: Camera Controller ----
+
+  private getOverviewMargin(): number {
+    const aspect = this.width / Math.max(1, this.height);
+    return aspect < 0.78 ? OVERVIEW_MARGIN_PORTRAIT : OVERVIEW_MARGIN_WIDE;
+  }
+
+  private getOverviewPitch(): number {
+    const aspect = this.width / Math.max(1, this.height);
+    if (aspect < 0.52) return 0.92;
+    if (aspect < 0.78) return 0.85;
+    return CAMERA_DEFAULTS.overviewPitch;
+  }
+
+  private getOverviewTarget(): THREE.Vector3 {
+    const aspect = this.width / Math.max(1, this.height);
+    // Slight forward-down shift on portrait centers the diamond neatly between top HUD & bottom ĐỔ orb
+    if (aspect < 0.78) {
+      return new THREE.Vector3(0.55, -0.4, 0.55);
+    }
+    return new THREE.Vector3(0, -0.25, 0);
+  }
+
+  private setCameraMode(next: CameraMode): void {
+    this.mode = next;
+    this.emitCameraMode(next === 'manual' ? 'manual' : this.autoFollow ? 'auto' : 'manual');
+  }
+
+  private emitCameraMode(mode: 'auto' | 'manual'): void {
+    if (this.lastReportedCamMode === mode) return;
+    this.lastReportedCamMode = mode;
+    this.opts.onCameraModeChange?.(mode);
+  }
+
+  private scheduleReturnToOverview(delayMs: number): void {
+    this.clearTimer(this.followReturnTimer);
+    this.followReturnTimer = this.scheduleTimer(() => {
+      this.followReturnTimer = null;
+      if (this.disposed || !this.autoFollow) return;
+      if (this.hoppingPlayers.size > 0 || this.dicePair.isRolling()) return;
+      if (this.latestGame?.phase === 'buy_or_auction') {
+        if (this.mode !== 'manual') this.setCameraMode('buy');
+        return;
+      }
+      if (this.mode !== 'manual') {
+        this.followPlayerId = null;
+        this.setCameraMode('overview');
+      }
+    }, delayMs);
+  }
+
+  private clampGoalTarget(): void {
+    const len = Math.hypot(this.goalTarget.x, this.goalTarget.z);
+    if (len > PAN_CLAMP_RADIUS) {
+      const s = PAN_CLAMP_RADIUS / len;
+      this.goalTarget.x *= s;
+      this.goalTarget.z *= s;
+    }
+  }
+
+  private updateCamera(dt: number): void {
+    const overviewPitch = this.getOverviewPitch();
+    if (this.mode === 'intro') {
+      this.introElapsed += dt;
+      const t = this.getOverviewTarget();
+      this.goalTarget.copy(t);
+      this.goalDist = this.overviewDist;
+      this.goalPitch = overviewPitch;
+      if (this.introElapsed >= INTRO_DURATION) {
+        this.mode = 'overview';
+      }
+    } else if (this.mode === 'overview') {
+      this.goalTarget.copy(this.getOverviewTarget());
+      this.goalDist = this.overviewDist;
+      this.goalPitch = overviewPitch;
+    } else if (this.mode === 'roll') {
+      this.goalTarget.set(0, 0.2, 0);
+      this.goalDist = this.overviewDist * 0.8;
+      this.goalPitch = 0.74;
+    } else if (this.mode === 'follow') {
+      const pid =
+        this.followPlayerId ??
+        this.latestGame?.players[this.latestGame.currentPlayerIndex]?.id ??
+        null;
+      const rig = pid ? this.rigs.get(pid) : undefined;
+      if (rig) {
+        rig.getPosition(this.tmpVec);
+        this.goalTarget.set(this.tmpVec.x, 0.3, this.tmpVec.z);
+        this.clampGoalTarget();
+      }
+      this.goalDist = this.overviewDist * 0.56;
+      this.goalPitch = 0.6;
+    } else if (this.mode === 'buy') {
+      const tileIdx = this.latestGame?.pendingBuyTile ?? this.targetTileIndex;
+      if (typeof tileIdx === 'number') {
+        const l = getTileLayout(tileIdx);
+        // Bias target toward (+X, +Z) on portrait so the landing tile sits cleanly above the glossy buy card
+        const isPortrait = this.width / Math.max(1, this.height) < 0.78;
+        const shift = isPortrait ? 1.55 : 0.4;
+        this.goalTarget.set(l.x + shift, 0.15, l.z + shift);
+        this.clampGoalTarget();
+      }
+      this.goalDist = this.overviewDist * 0.62;
+      this.goalPitch = 0.62;
+    }
+
+    const posLambda = this.mode === 'intro' ? 3.8 : this.mode === 'manual' ? 14 : 5.4;
+    const distLambda = this.mode === 'intro' ? 3.6 : this.mode === 'manual' ? 14 : 4.8;
+
+    this.curTarget.x = damp(this.curTarget.x, this.goalTarget.x, posLambda, dt);
+    this.curTarget.y = damp(this.curTarget.y, this.goalTarget.y, posLambda, dt);
+    this.curTarget.z = damp(this.curTarget.z, this.goalTarget.z, posLambda, dt);
+    this.curDist = damp(this.curDist, this.goalDist, distLambda, dt);
+    this.curPitch = damp(this.curPitch, this.goalPitch, distLambda, dt);
+
+    // Decay micro screen-shake & build zoom pulse
+    if (this.shakeIntensity > 0.001) {
+      this.shakeIntensity *= Math.exp(-dt * 9.5);
+    } else {
+      this.shakeIntensity = 0;
+    }
+    if (this.zoomPulse > 0.005) {
+      this.zoomPulse *= Math.exp(-dt * 6.0);
+    } else {
+      this.zoomPulse = 0;
+    }
+
+    this.applyCameraTransform();
+  }
+
+  private applyCameraTransform(): void {
+    const dist = Math.max(10, this.curDist - this.zoomPulse);
+    const cosP = Math.cos(this.curPitch);
+    const sinP = Math.sin(this.curPitch);
+    const horiz = dist * cosP;
+
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    if (this.shakeIntensity > 0) {
+      const mag = this.shakeIntensity * (0.4 + dist * 0.012);
+      sx = (Math.sin(this.elapsedSec * 67.3) + Math.cos(this.elapsedSec * 41.7)) * 0.5 * mag;
+      sy = Math.sin(this.elapsedSec * 53.9) * mag * 0.7;
+      sz = Math.cos(this.elapsedSec * 61.1) * mag * 0.5;
+    }
+
+    this.camera.position.set(
+      this.curTarget.x + horiz * COS_AZ + sx,
+      this.curTarget.y + dist * sinP + sy,
+      this.curTarget.z + horiz * SIN_AZ + sz
+    );
+    this.camera.lookAt(
+      this.curTarget.x + sx * 0.25,
+      this.curTarget.y + sy * 0.25,
+      this.curTarget.z + sz * 0.25
+    );
+  }
+
+  // ---- Internal: Pointer / Pinch / Wheel / Raycast ----
+
+  private handleResize(): void {
+    if (this.disposed) return;
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    if (w === this.width && h === this.height) return;
+    this.width = w;
+    this.height = h;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h, false);
+
+    const prevOverview = this.overviewDist;
+    const nextPitch = this.getOverviewPitch();
+    this.overviewDist = getOverviewCameraDistance(
+      aspect,
+      CAMERA_DEFAULTS.vFov,
+      this.getOverviewMargin(),
+      nextPitch
+    );
+    if (this.mode === 'manual' && prevOverview > 0) {
+      const ratio = clamp(this.goalDist / prevOverview, 0.34, 1.25);
+      this.goalDist = this.overviewDist * ratio;
+    } else if (this.mode === 'overview') {
+      this.goalDist = this.overviewDist;
+      this.curDist = this.overviewDist;
+      this.goalPitch = nextPitch;
+      this.curPitch = nextPitch;
+      this.goalTarget.copy(this.getOverviewTarget());
+      this.curTarget.copy(this.goalTarget);
+    }
+  }
+
+  private getPinchDistance(): number {
+    const vals = Array.from(this.pointers.values());
+    if (vals.length < 2) return 0;
+    return Math.hypot(vals[0].x - vals[1].x, vals[0].y - vals[1].y);
+  }
+
+  private raycastTile(clientX: number, clientY: number): number | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.hitMeshes, false);
+    if (hits.length === 0) return null;
+    const idx = hits[0].object.userData?.tileIndex;
+    return typeof idx === 'number' && idx >= 0 && idx < 40 ? idx : null;
+  }
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    this.pointers.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY,
+      startX: e.clientX,
+      startY: e.clientY,
+    });
+    try {
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer capture failure
+    }
+
+    if (this.pointers.size === 1) {
+      this.primaryPointerId = e.pointerId;
+      this.isDragging = false;
+      this.wasMultiTouch = false;
+    } else if (this.pointers.size === 2) {
+      this.wasMultiTouch = true;
+      this.isDragging = true;
+      this.pinchStartDist = Math.max(1, this.getPinchDistance());
+      this.pinchStartCamDist = this.goalDist;
+      this.setCameraMode('manual');
+      this.opts.onDraggingChange?.(true);
+    }
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    const track = this.pointers.get(e.pointerId);
+    if (!track) return;
+    const dx = e.clientX - track.x;
+    const dy = e.clientY - track.y;
+    track.x = e.clientX;
+    track.y = e.clientY;
+
+    if (this.pointers.size >= 2) {
+      const distNow = Math.max(1, this.getPinchDistance());
+      const scale = this.pinchStartDist / distNow;
+      this.applyManualZoom(this.pinchStartCamDist * scale);
+      return;
+    }
+
+    if (e.pointerId !== this.primaryPointerId) return;
+    const moved = Math.hypot(track.x - track.startX, track.y - track.startY);
+    if (!this.isDragging && moved >= TAP_MOVE_PX) {
+      this.isDragging = true;
+      this.clearTimer(this.followReturnTimer);
+      this.followReturnTimer = null;
+      if (this.mode !== 'manual') {
+        this.goalTarget.copy(this.curTarget);
+        this.goalDist = this.curDist;
+        this.goalPitch = this.curPitch;
+        this.setCameraMode('manual');
+      }
+      this.opts.onDraggingChange?.(true);
+    }
+
+    if (this.isDragging && (dx !== 0 || dy !== 0)) {
+      const tanV = Math.tan((CAMERA_DEFAULTS.vFov * Math.PI) / 360);
+      const worldPerPx = (2 * this.curDist * tanV) / Math.max(1, this.height);
+      const sinP = Math.max(0.35, Math.sin(this.curPitch));
+      const panRight = -dx * worldPerPx;
+      const panFwd = (dy * worldPerPx) / sinP;
+      this.goalTarget.x += panRight * CAM_RIGHT_X + panFwd * CAM_FWD_X;
+      this.goalTarget.z += panRight * CAM_RIGHT_Z + panFwd * CAM_FWD_Z;
+      this.clampGoalTarget();
+    }
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    const track = this.pointers.get(e.pointerId);
+    this.pointers.delete(e.pointerId);
+    try {
+      this.renderer.domElement.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+
+    const wasTap =
+      track &&
+      !this.isDragging &&
+      !this.wasMultiTouch &&
+      e.type === 'pointerup' &&
+      Math.hypot(e.clientX - track.startX, e.clientY - track.startY) < TAP_MOVE_PX;
+
+    if (this.pointers.size === 0) {
+      if (this.isDragging) {
+        this.opts.onDraggingChange?.(false);
+      }
+      this.isDragging = false;
+      this.wasMultiTouch = false;
+      this.primaryPointerId = null;
+    }
+
+    if (!wasTap) return;
+
+    const now = performance.now();
+    const prev = this.lastTap;
+    const isDoubleTap =
+      prev !== null &&
+      now - prev.time <= DOUBLE_TAP_MS &&
+      Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= DOUBLE_TAP_PX;
+
+    const hitTile = this.raycastTile(e.clientX, e.clientY);
+
+    if (isDoubleTap) {
+      this.lastTap = null;
+      this.handleDoubleTapZoom(hitTile);
+      return;
+    }
+
+    this.lastTap = { time: now, x: e.clientX, y: e.clientY };
+    if (hitTile !== null) {
+      this.env.triggerTileDip(hitTile, 0.55);
+      this.opts.onSelectTile?.(hitTile);
+    }
+  };
+
+  private handleDoubleTapZoom(tileIndex: number | null): void {
+    this.clearTimer(this.followReturnTimer);
+    this.followReturnTimer = null;
+    if (this.curDist < this.overviewDist * 0.78) {
+      this.resetCamera();
+      return;
+    }
+    if (tileIndex !== null) {
+      const l = getTileLayout(tileIndex);
+      this.goalTarget.set(l.x, 0.1, l.z);
+    } else {
+      this.goalTarget.set(0, 0.1, 0);
+    }
+    this.clampGoalTarget();
+    this.applyManualZoom(this.overviewDist * 0.52);
+  }
+
+  private handleWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    this.clearTimer(this.followReturnTimer);
+    this.followReturnTimer = null;
+    const factor = Math.exp(e.deltaY * 0.0012);
+    this.applyManualZoom((this.mode === 'manual' ? this.goalDist : this.curDist) * factor);
+  };
+
+  private applyManualZoom(nextDist: number): void {
+    const minDist = this.overviewDist * 0.34;
+    const maxDist = this.overviewDist * 1.24;
+    this.goalDist = clamp(nextDist, minDist, maxDist);
+    const t = (this.goalDist - minDist) / Math.max(0.01, maxDist - minDist);
+    this.goalPitch = THREE.MathUtils.lerp(0.56, this.getOverviewPitch(), t);
+    if (this.mode !== 'manual') {
+      this.goalTarget.copy(this.curTarget);
+      this.setCameraMode('manual');
+    }
+  }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.opts.onContextLost?.();
+  };
+
+  // ---- Internal: Main Loop & Timers ----
+
+  private scheduleTimer(fn: () => void, ms: number): number {
+    const id = window.setTimeout(() => {
+      this.timers.delete(id);
+      fn();
+    }, ms);
+    this.timers.add(id);
+    return id;
+  }
+
+  private clearTimer(id: number | null): void {
+    if (id === null) return;
+    window.clearTimeout(id);
+    this.timers.delete(id);
+  }
+
+  private animate = (nowMs: number): void => {
+    if (this.disposed) return;
+    this.rafId = window.requestAnimationFrame(this.animate);
+
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = nowMs;
+    this.elapsedSec += dt;
+
+    this.env.update(dt, this.elapsedSec);
+    this.buildings.update(dt, this.elapsedSec);
+    this.dicePair.update(dt, this.elapsedSec);
+    this.effects.update(dt, this.elapsedSec);
+
+    for (const [id, rig] of this.rigs.entries()) {
+      const targetS = this.targetScaleByPlayer.get(id) ?? 1;
+      const curS = rig.group.scale.x;
+      if (Math.abs(targetS - curS) > 0.002) {
+        rig.group.scale.setScalar(damp(curS, targetS, 10, dt));
+      }
+      rig.update(dt, this.elapsedSec);
+    }
+
+    this.updateCamera(dt);
+    this.renderer.render(this.scene, this.camera);
+
+    if (this.opts.onFrameProject) {
+      this.camera.updateMatrixWorld();
+      this.opts.onFrameProject(this.getPlayerScreenPos);
+    }
+  };
+}

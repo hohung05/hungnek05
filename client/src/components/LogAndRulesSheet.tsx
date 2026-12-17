@@ -85,6 +85,10 @@ function classifyLogTone(type?: string, text?: string): FeedEntry['tone'] {
   return 'neutral';
 }
 
+function fmt(amount: number | null | undefined): string {
+  return (amount ?? 0).toLocaleString('en-US');
+}
+
 function getSpecialNote(tile: TileDef): string {
   switch (tile.type) {
     case 'go':
@@ -94,7 +98,7 @@ function getSpecialNote(tile: TileDef): string {
     case 'chance':
       return 'Rút thẻ Cơ Hội';
     case 'tax':
-      return `Nộp thuế $${tile.taxAmount ?? 0}`;
+      return `Nộp thuế $${fmt(tile.taxAmount)}`;
     case 'jail':
       return 'Ở tù / Thăm tù';
     case 'freeparking':
@@ -411,37 +415,37 @@ export function LogAndRulesSheet({
                         </td>
                         {tile.type === 'property' && rents ? (
                           <>
-                            <td>${tile.price}</td>
-                            <td>${rents[0]}</td>
-                            <td>${rents[0] * 2}</td>
-                            <td>${rents[1]}</td>
-                            <td>${rents[2]}</td>
-                            <td>${rents[3]}</td>
-                            <td>${rents[4]}</td>
-                            <td>${rents[5]}</td>
-                            <td>${tile.houseCost}</td>
-                            <td>${tile.mortgage}</td>
-                            <td>${unmort}</td>
+                            <td>${fmt(tile.price)}</td>
+                            <td>${fmt(rents[0])}</td>
+                            <td>${fmt(rents[0] * 2)}</td>
+                            <td>${fmt(rents[1])}</td>
+                            <td>${fmt(rents[2])}</td>
+                            <td>${fmt(rents[3])}</td>
+                            <td>${fmt(rents[4])}</td>
+                            <td>${fmt(rents[5])}</td>
+                            <td>${fmt(tile.houseCost)}</td>
+                            <td>${fmt(tile.mortgage)}</td>
+                            <td>${fmt(unmort)}</td>
                           </>
                         ) : tile.type === 'railroad' ? (
                           <>
-                            <td>${tile.price}</td>
+                            <td>${fmt(tile.price)}</td>
                             <td colSpan={7} style={{ textAlign: 'center', color: 'var(--mp-muted)' }}>
                               1–4 ga: $25 / $50 / $100 / $200
                             </td>
                             <td>—</td>
-                            <td>${tile.mortgage}</td>
-                            <td>${unmort}</td>
+                            <td>${fmt(tile.mortgage)}</td>
+                            <td>${fmt(unmort)}</td>
                           </>
                         ) : tile.type === 'utility' ? (
                           <>
-                            <td>${tile.price}</td>
+                            <td>${fmt(tile.price)}</td>
                             <td colSpan={7} style={{ textAlign: 'center', color: 'var(--mp-muted)' }}>
                               1 tiện ích: 4× • 2 tiện ích: 10× xúc xắc
                             </td>
                             <td>—</td>
-                            <td>${tile.mortgage}</td>
-                            <td>${unmort}</td>
+                            <td>${fmt(tile.mortgage)}</td>
+                            <td>${fmt(unmort)}</td>
                           </>
                         ) : (
                           <td colSpan={11} style={{ textAlign: 'left', color: 'var(--mp-muted)' }}>

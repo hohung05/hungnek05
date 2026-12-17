@@ -1,4 +1,4 @@
-export type BgmTrack = 'sunny' | 'starlight';
+export type BgmTrack = 'island' | 'sunny' | 'starlight';
 
 export interface AudioSettings {
   bgmEnabled: boolean;
@@ -11,12 +11,15 @@ export interface AudioSettings {
 export type SfxName =
   | 'click'
   | 'diceShake'
+  | 'diceBounce'
   | 'diceLand'
+  | 'diceReveal'
   | 'doubles'
   | 'hop'
   | 'passGo'
   | 'buy'
   | 'coin'
+  | 'coinStream'
   | 'pay'
   | 'cardFlip'
   | 'build'
@@ -31,12 +34,16 @@ export type SfxName =
   | 'turnStart'
   | 'bankrupt'
   | 'victory'
+  | 'zoomWhoosh'
+  | 'tileTap'
   | 'error';
 
 export interface SfxOptions {
   step?: number;
   pitch?: number;
   volume?: number;
+  isDouble?: boolean;
+  count?: number;
 }
 
 export type AudioListener = (settings: AudioSettings) => void;
@@ -46,9 +53,9 @@ const STORAGE_KEY = 'mochipoly_audio_v1';
 const DEFAULT_SETTINGS: AudioSettings = {
   bgmEnabled: true,
   sfxEnabled: true,
-  bgmVolume: 0.32,
-  sfxVolume: 0.65,
-  track: 'sunny',
+  bgmVolume: 0.34,
+  sfxVolume: 0.68,
+  track: 'island',
 };
 
 const NOTE_SEMITONES: Record<string, number> = {
@@ -91,6 +98,10 @@ function clamp01(val: number): number {
   return Math.max(0, Math.min(1, val));
 }
 
+function isValidTrack(val: unknown): val is BgmTrack {
+  return val === 'island' || val === 'sunny' || val === 'starlight';
+}
+
 function loadSettings(): AudioSettings {
   if (typeof window === 'undefined') return { ...DEFAULT_SETTINGS };
   try {
@@ -102,7 +113,7 @@ function loadSettings(): AudioSettings {
       sfxEnabled: typeof parsed.sfxEnabled === 'boolean' ? parsed.sfxEnabled : DEFAULT_SETTINGS.sfxEnabled,
       bgmVolume: typeof parsed.bgmVolume === 'number' ? clamp01(parsed.bgmVolume) : DEFAULT_SETTINGS.bgmVolume,
       sfxVolume: typeof parsed.sfxVolume === 'number' ? clamp01(parsed.sfxVolume) : DEFAULT_SETTINGS.sfxVolume,
-      track: parsed.track === 'sunny' || parsed.track === 'starlight' ? parsed.track : DEFAULT_SETTINGS.track,
+      track: isValidTrack(parsed.track) ? parsed.track : DEFAULT_SETTINGS.track,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -123,6 +134,104 @@ interface MelodyEvent {
   dur: number; // in steps
   vel?: number;
 }
+
+// ============================================================================
+// Track 0 (Default): "Đảo Tỉ Phú" — 114 BPM, 4/4, G Major, 8-bar (128 steps)
+// Upbeat joyful tropical-arcade marimba/xylophone + bouncy ukulele chords +
+// warm walking bass + snappy woodblock & crisp shaker.
+// ============================================================================
+const ISLAND_BPM = 114;
+const ISLAND_STEP_SEC = 60 / ISLAND_BPM / 4; // 16th note
+const ISLAND_TOTAL_STEPS = 128;
+
+const ISLAND_CHORDS: string[][] = [
+  ['G4', 'B4', 'D5', 'E5'], // Bar 0: G6
+  ['E4', 'G4', 'B4', 'D5'], // Bar 1: Em7
+  ['A4', 'C5', 'E5', 'G5'], // Bar 2: Am7
+  ['D4', 'F#4', 'A4', 'C5'], // Bar 3: D7
+  ['B4', 'D5', 'F#5', 'A5'], // Bar 4: Bm7
+  ['E4', 'G#4', 'B4', 'D5'], // Bar 5: E7 (bright sunny lift!)
+  ['A4', 'C5', 'E5', 'G5'], // Bar 6: Am7
+  ['D4', 'G4', 'A4', 'C5'], // Bar 7: D7sus4 -> D7 on beat 3
+];
+
+const ISLAND_BASS: Array<[string, string, string, string]> = [
+  ['G2', 'B2', 'D3', 'E3'],
+  ['E2', 'G2', 'B2', 'D3'],
+  ['A2', 'C3', 'E3', 'G3'],
+  ['D3', 'A2', 'F#2', 'A2'],
+  ['B2', 'D3', 'F#3', 'D3'],
+  ['E2', 'G#2', 'B2', 'D3'],
+  ['A2', 'E3', 'C3', 'A2'],
+  ['D3', 'C3', 'B2', 'A2'],
+];
+
+const ISLAND_MELODY: Record<number, MelodyEvent> = {
+  // Bar 0 (G6) — bright playful bounce
+  0: { note: 'B5', dur: 2, vel: 0.94 },
+  2: { note: 'D6', dur: 2, vel: 0.82 },
+  4: { note: 'G6', dur: 2, vel: 1.0 },
+  6: { note: 'E6', dur: 2, vel: 0.86 },
+  8: { note: 'D6', dur: 2, vel: 0.92 },
+  10: { note: 'B5', dur: 2, vel: 0.8 },
+  12: { note: 'D6', dur: 2, vel: 0.88 },
+  14: { note: 'E6', dur: 2, vel: 0.78 },
+  // Bar 1 (Em7)
+  16: { note: 'D6', dur: 2, vel: 0.9 },
+  18: { note: 'B5', dur: 2, vel: 0.84 },
+  20: { note: 'G5', dur: 2, vel: 0.94 },
+  22: { note: 'B5', dur: 2, vel: 0.82 },
+  24: { note: 'D6', dur: 3, vel: 0.96 },
+  28: { note: 'B5', dur: 2, vel: 0.82 },
+  // Bar 2 (Am7)
+  32: { note: 'C6', dur: 2, vel: 0.92 },
+  34: { note: 'E6', dur: 2, vel: 0.86 },
+  36: { note: 'G6', dur: 2, vel: 0.98 },
+  38: { note: 'E6', dur: 2, vel: 0.84 },
+  40: { note: 'C6', dur: 2, vel: 0.88 },
+  42: { note: 'A5', dur: 2, vel: 0.78 },
+  44: { note: 'C6', dur: 2, vel: 0.86 },
+  46: { note: 'E6', dur: 2, vel: 0.82 },
+  // Bar 3 (D7)
+  48: { note: 'D6', dur: 3, vel: 0.96 },
+  52: { note: 'F#5', dur: 2, vel: 0.8 },
+  54: { note: 'A5', dur: 2, vel: 0.86 },
+  56: { note: 'C6', dur: 2, vel: 0.92 },
+  58: { note: 'B5', dur: 2, vel: 0.82 },
+  60: { note: 'A5', dur: 2, vel: 0.84 },
+  // Bar 4 (Bm7) — sparkling lift
+  64: { note: 'D6', dur: 2, vel: 0.94 },
+  66: { note: 'F#6', dur: 2, vel: 0.86 },
+  68: { note: 'A6', dur: 2, vel: 0.96 },
+  70: { note: 'F#6', dur: 2, vel: 0.84 },
+  72: { note: 'D6', dur: 2, vel: 0.9 },
+  74: { note: 'B5', dur: 2, vel: 0.78 },
+  76: { note: 'D6', dur: 3, vel: 0.88 },
+  // Bar 5 (E7)
+  80: { note: 'G#6', dur: 2, vel: 0.92 },
+  82: { note: 'E6', dur: 2, vel: 0.82 },
+  84: { note: 'B6', dur: 2, vel: 0.96 },
+  86: { note: 'G#6', dur: 2, vel: 0.82 },
+  88: { note: 'E6', dur: 3, vel: 0.9 },
+  92: { note: 'D6', dur: 2, vel: 0.8 },
+  // Bar 6 (Am7)
+  96: { note: 'E6', dur: 2, vel: 0.94 },
+  98: { note: 'C6', dur: 2, vel: 0.84 },
+  100: { note: 'G6', dur: 2, vel: 0.98 },
+  102: { note: 'E6', dur: 2, vel: 0.86 },
+  104: { note: 'C6', dur: 2, vel: 0.88 },
+  106: { note: 'E6', dur: 2, vel: 0.82 },
+  108: { note: 'D6', dur: 2, vel: 0.88 },
+  110: { note: 'C6', dur: 2, vel: 0.8 },
+  // Bar 7 (D7sus4 -> D7 turnaround)
+  112: { note: 'D6', dur: 2, vel: 0.92 },
+  114: { note: 'C6', dur: 2, vel: 0.82 },
+  116: { note: 'A5', dur: 2, vel: 0.86 },
+  118: { note: 'F#5', dur: 2, vel: 0.78 },
+  120: { note: 'A5', dur: 2, vel: 0.9 },
+  122: { note: 'C6', dur: 2, vel: 0.88 },
+  124: { note: 'D6', dur: 2, vel: 0.94 },
+};
 
 // ============================================================================
 // Track 1: "Thị Trấn Mochi" — 106 BPM, 4/4, C Major, 8-bar (128 sixteenth steps)
@@ -266,8 +375,10 @@ const STAR_MELODY: Record<number, MelodyEvent> = {
 };
 
 const HOP_PENTATONIC = [
-  'C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'D6', 'E6', 'G6', 'A6', 'C7',
+  'C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'D6', 'E6', 'G6', 'A6', 'C7', 'D7',
 ];
+
+const COIN_STREAM_NOTES = ['B5', 'D#6', 'E6', 'F#6', 'G#6', 'B6', 'E7'];
 
 class SoundEngine {
   private settings: AudioSettings = loadSettings();
@@ -321,16 +432,16 @@ class SoundEngine {
 
       const compressor = ctx.createDynamicsCompressor();
       compressor.threshold.setValueAtTime(-14, ctx.currentTime);
-      compressor.knee.setValueAtTime(18, ctx.currentTime);
-      compressor.ratio.setValueAtTime(3.5, ctx.currentTime);
-      compressor.attack.setValueAtTime(0.004, ctx.currentTime);
-      compressor.release.setValueAtTime(0.18, ctx.currentTime);
+      compressor.knee.setValueAtTime(16, ctx.currentTime);
+      compressor.ratio.setValueAtTime(3.6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.003, ctx.currentTime);
+      compressor.release.setValueAtTime(0.16, ctx.currentTime);
       compressor.connect(ctx.destination);
 
       const bgmFilter = ctx.createBiquadFilter();
       bgmFilter.type = 'lowpass';
-      bgmFilter.frequency.setValueAtTime(3900, ctx.currentTime);
-      bgmFilter.Q.setValueAtTime(0.4, ctx.currentTime);
+      bgmFilter.frequency.setValueAtTime(5200, ctx.currentTime);
+      bgmFilter.Q.setValueAtTime(0.45, ctx.currentTime);
       bgmFilter.connect(compressor);
 
       const bgmGain = ctx.createGain();
@@ -347,8 +458,8 @@ class SoundEngine {
       );
       sfxGain.connect(compressor);
 
-      // Soft shared noise buffer (0.3s) for shakers, dice rattles, card flip
-      const sampleCount = Math.floor(ctx.sampleRate * 0.3);
+      // Shared white-noise buffer (0.5s) for shakers, dice rattles, card flips, whooshes
+      const sampleCount = Math.floor(ctx.sampleRate * 0.5);
       const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < sampleCount; i++) {
@@ -513,7 +624,11 @@ class SoundEngine {
   }
 
   private stopScheduler(): void {
-    if (this.schedulerTimer !== null && typeof window !== 'undefined') {
+    if (this.schedulerTimer !== null && typeof window === 'undefined') {
+      this.schedulerTimer = null;
+      return;
+    }
+    if (this.schedulerTimer !== null) {
       window.clearInterval(this.schedulerTimer);
       this.schedulerTimer = null;
     }
@@ -537,7 +652,11 @@ class SoundEngine {
 
     const horizon = this.ctx.currentTime + this.scheduleAheadSec;
     while (this.nextNoteTime < horizon) {
-      if (this.settings.track === 'sunny') {
+      if (this.settings.track === 'island') {
+        this.scheduleIslandStep(this.currentStep, this.nextNoteTime);
+        this.nextNoteTime += ISLAND_STEP_SEC;
+        this.currentStep = (this.currentStep + 1) % ISLAND_TOTAL_STEPS;
+      } else if (this.settings.track === 'sunny') {
         this.scheduleSunnyStep(this.currentStep, this.nextNoteTime);
         this.nextNoteTime += SUNNY_STEP_SEC;
         this.currentStep = (this.currentStep + 1) % SUNNY_TOTAL_STEPS;
@@ -546,6 +665,70 @@ class SoundEngine {
         this.nextNoteTime += STAR_STEP_SEC;
         this.currentStep = (this.currentStep + 1) % STAR_TOTAL_STEPS;
       }
+    }
+  }
+
+  private scheduleIslandStep(step: number, time: number): void {
+    if (!this.ctx || !this.bgmGain) return;
+    const bar = Math.floor(step / 16);
+    const inBar = step % 16;
+
+    // Lively crisp tropical swing
+    const swing = inBar % 2 === 1 ? ISLAND_STEP_SEC * 0.1 : 0;
+    const t = time + swing;
+
+    // Bright playful marimba/xylophone lead
+    const mel = ISLAND_MELODY[step];
+    if (mel) {
+      this.playXylophone(
+        this.bgmGain,
+        n(mel.note),
+        t,
+        mel.dur * ISLAND_STEP_SEC,
+        (mel.vel ?? 0.88) * 0.19,
+        (bar % 2 === 0 ? -0.14 : 0.14),
+      );
+    }
+
+    // Crisp bouncy ukulele off-beat strums (island board-game groove)
+    if (inBar === 2 || inBar === 6 || inBar === 10 || inBar === 14 || inBar === 0) {
+      const chord =
+        bar === 7 && inBar >= 8 ? ['D4', 'F#4', 'A4', 'C5'] : ISLAND_CHORDS[bar];
+      const isDownbeat = inBar === 0;
+      const gain = isDownbeat ? 0.036 : inBar % 8 === 2 ? 0.044 : 0.038;
+      const dur = isDownbeat ? ISLAND_STEP_SEC * 2.1 : ISLAND_STEP_SEC * 1.65;
+      this.playUkuleleChord(this.bgmGain, chord, t, dur, gain, isDownbeat ? 1 : -1);
+    }
+
+    // Warm bouncy walking bass
+    const [b0, b1, b2, b3] = ISLAND_BASS[bar];
+    if (inBar === 0) this.playSoftBass(this.bgmGain, n(b0), t, ISLAND_STEP_SEC * 2.8, 0.18);
+    if (inBar === 4) this.playSoftBass(this.bgmGain, n(b1), t, ISLAND_STEP_SEC * 2.5, 0.14);
+    if (inBar === 8) this.playSoftBass(this.bgmGain, n(b2), t, ISLAND_STEP_SEC * 2.7, 0.17);
+    if (inBar === 12) this.playSoftBass(this.bgmGain, n(b3), t, ISLAND_STEP_SEC * 2.4, 0.14);
+    if (inBar === 14) this.playSoftBass(this.bgmGain, n(b2), t, ISLAND_STEP_SEC * 1.3, 0.08);
+
+    // Gentle buoyant low conga/pop pulse
+    if (inBar === 0 || inBar === 8) {
+      this.playTone(this.bgmGain, 'sine', 148, 68, t, 0.085, 0.12, 0.002);
+    } else if (inBar === 6) {
+      this.playTone(this.bgmGain, 'sine', 210, 140, t, 0.055, 0.05, 0.002);
+    }
+
+    // Snappy soft woodblock rhythm
+    if (inBar === 4 || inBar === 12) {
+      this.playTone(this.bgmGain, 'sine', 960, 740, t, 0.04, 0.042, 0.001);
+      this.playTone(this.bgmGain, 'triangle', 1440, 1120, t, 0.02, 0.016, 0.001);
+    } else if (inBar === 10) {
+      this.playTone(this.bgmGain, 'sine', 1180, 920, t, 0.032, 0.024, 0.001);
+    }
+
+    // Crisp airy shaker on 8ths with playful 16th ghost
+    if (inBar % 2 === 0) {
+      const accent = inBar % 4 === 2 ? 0.034 : 0.018;
+      this.playNoiseBurst(this.bgmGain, t, 0.024, 7200, 2.0, accent, 'bandpass');
+    } else if (inBar === 7 || inBar === 15) {
+      this.playNoiseBurst(this.bgmGain, t, 0.016, 8200, 2.4, 0.013, 'bandpass');
     }
   }
 
@@ -625,6 +808,16 @@ class SoundEngine {
 
   // ---------- Instrument Primitives ----------
 
+  private routePan(dest: AudioNode, pan?: number): AudioNode {
+    if (!this.ctx || pan === undefined || Math.abs(pan) < 0.01 || typeof this.ctx.createStereoPanner !== 'function') {
+      return dest;
+    }
+    const panner = this.ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), this.ctx.currentTime);
+    panner.connect(dest);
+    return panner;
+  }
+
   private playTone(
     dest: AudioNode,
     type: OscillatorType,
@@ -634,6 +827,7 @@ class SoundEngine {
     dur: number,
     peak: number,
     attack = 0.006,
+    pan?: number,
   ): void {
     if (!this.ctx || peak <= 0.0001) return;
     const osc = this.ctx.createOscillator();
@@ -649,22 +843,48 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
 
     osc.connect(gain);
-    gain.connect(dest);
+    gain.connect(this.routePan(dest, pan));
     osc.start(time);
     osc.stop(time + dur + 0.02);
   }
 
-  private playMarimba(dest: AudioNode, freq: number, time: number, dur: number, peak: number): void {
-    // Cozy sine body + gentle fast-decaying 4th harmonic mallet ping
-    this.playTone(dest, 'sine', freq, freq, time, Math.max(0.18, dur * 1.15), peak, 0.004);
-    this.playTone(dest, 'triangle', freq * 2, freq * 2, time, 0.09, peak * 0.22, 0.002);
-    this.playTone(dest, 'sine', freq * 4, freq * 4, time, 0.032, peak * 0.1, 0.001);
+  private playMarimba(dest: AudioNode, freq: number, time: number, dur: number, peak: number, pan?: number): void {
+    const out = this.routePan(dest, pan);
+    this.playTone(out, 'sine', freq, freq, time, Math.max(0.18, dur * 1.15), peak, 0.004);
+    this.playTone(out, 'triangle', freq * 2, freq * 2, time, 0.09, peak * 0.24, 0.002);
+    this.playTone(out, 'sine', freq * 4, freq * 4, time, 0.032, peak * 0.12, 0.001);
   }
 
-  private playMusicBox(dest: AudioNode, freq: number, time: number, dur: number, peak: number): void {
-    this.playTone(dest, 'sine', freq, freq, time, Math.max(0.32, dur), peak, 0.003);
-    this.playTone(dest, 'sine', freq * 2, freq * 2, time, Math.max(0.16, dur * 0.45), peak * 0.26, 0.002);
-    this.playTone(dest, 'sine', freq * 3, freq * 3, time, 0.06, peak * 0.08, 0.001);
+  private playXylophone(dest: AudioNode, freq: number, time: number, dur: number, peak: number, pan?: number): void {
+    const out = this.routePan(dest, pan);
+    this.playTone(out, 'sine', freq, freq, time, Math.max(0.14, dur * 1.05), peak, 0.002);
+    this.playTone(out, 'triangle', freq * 2, freq * 2, time, 0.075, peak * 0.28, 0.001);
+    this.playTone(out, 'sine', freq * 3, freq * 3, time, 0.045, peak * 0.16, 0.001);
+    this.playTone(out, 'sine', freq * 4, freq * 4, time, 0.022, peak * 0.09, 0.001);
+  }
+
+  private playUkuleleChord(
+    dest: AudioNode,
+    notes: string[],
+    time: number,
+    dur: number,
+    peakPerNote: number,
+    direction: 1 | -1,
+  ): void {
+    const ordered = direction === 1 ? notes : [...notes].reverse();
+    ordered.forEach((noteName, i) => {
+      const f = n(noteName);
+      const offset = i * 0.009;
+      this.playTone(dest, 'triangle', f, f, time + offset, dur, peakPerNote, 0.003, 0.22);
+      this.playTone(dest, 'sine', f * 2, f * 2, time + offset, Math.min(0.065, dur * 0.45), peakPerNote * 0.28, 0.002, 0.22);
+    });
+  }
+
+  private playMusicBox(dest: AudioNode, freq: number, time: number, dur: number, peak: number, pan?: number): void {
+    const out = this.routePan(dest, pan);
+    this.playTone(out, 'sine', freq, freq, time, Math.max(0.32, dur), peak, 0.0025);
+    this.playTone(out, 'sine', freq * 2, freq * 2, time, Math.max(0.16, dur * 0.45), peak * 0.28, 0.002);
+    this.playTone(out, 'sine', freq * 3, freq * 3, time, 0.065, peak * 0.1, 0.001);
   }
 
   private playRhodesChord(
@@ -682,8 +902,8 @@ class SoundEngine {
   }
 
   private playSoftBass(dest: AudioNode, freq: number, time: number, dur: number, peak: number): void {
-    this.playTone(dest, 'sine', freq, freq, time, dur, peak, 0.01);
-    this.playTone(dest, 'triangle', freq, freq, time, dur * 0.65, peak * 0.35, 0.008);
+    this.playTone(dest, 'sine', freq, freq, time, dur, peak, 0.008);
+    this.playTone(dest, 'triangle', freq, freq, time, dur * 0.65, peak * 0.36, 0.006);
   }
 
   private playNoiseBurst(
@@ -694,6 +914,8 @@ class SoundEngine {
     q: number,
     peak: number,
     filterType: BiquadFilterType = 'bandpass',
+    endFilterFreq?: number,
+    attack?: number,
   ): void {
     if (!this.ctx || !this.noiseBuffer || peak <= 0.0001) return;
     const src = this.ctx.createBufferSource();
@@ -701,12 +923,16 @@ class SoundEngine {
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = filterType;
-    filter.frequency.setValueAtTime(filterFreq, time);
+    filter.frequency.setValueAtTime(Math.max(40, filterFreq), time);
+    if (endFilterFreq !== undefined && endFilterFreq !== filterFreq) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, endFilterFreq), time + dur);
+    }
     filter.Q.setValueAtTime(q, time);
 
     const gain = this.ctx.createGain();
+    const atk = attack ?? Math.min(0.004, dur * 0.3);
     gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(peak, time + Math.min(0.004, dur * 0.3));
+    gain.gain.linearRampToValueAtTime(peak, time + atk);
     gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
 
     src.connect(filter);
@@ -735,35 +961,72 @@ class SoundEngine {
 
     switch (sfx) {
       case 'click': {
-        this.playTone(out, 'sine', 620, 880, t, 0.055, 0.18 * v, 0.002);
-        this.playTone(out, 'triangle', 1240, 960, t, 0.03, 0.06 * v, 0.001);
+        this.playTone(out, 'sine', 640, 960, t, 0.05, 0.19 * v, 0.0015);
+        this.playTone(out, 'triangle', 1320, 1020, t, 0.026, 0.075 * v, 0.001);
+        this.playNoiseBurst(out, t, 0.012, 3600, 2.6, 0.04 * v);
+        break;
+      }
+
+      case 'tileTap': {
+        // Crisp gentle ceramic/lacquer pop when tapping a 3D board tile
+        this.playTone(out, 'sine', 760, 1180, t, 0.052, 0.16 * v, 0.0015);
+        this.playTone(out, 'sine', 2160, 1680, t, 0.028, 0.07 * v, 0.001);
+        this.playNoiseBurst(out, t, 0.014, 4200, 3.2, 0.045 * v);
         break;
       }
 
       case 'diceShake': {
-        const offsets = [0, 0.055, 0.115, 0.17, 0.23, 0.295];
+        const offsets = [0, 0.05, 0.105, 0.155, 0.21, 0.27];
         offsets.forEach((off, i) => {
-          const base = 520 + (i % 3) * 145 + Math.random() * 70;
-          this.playTone(out, 'triangle', base, base * 0.72, t + off, 0.038, 0.11 * v, 0.001);
-          this.playNoiseBurst(out, t + off, 0.026, 2600 + i * 240, 3.0, 0.08 * v);
+          const base = 540 + (i % 3) * 150 + Math.random() * 65;
+          const pan = i % 2 === 0 ? -0.22 : 0.22;
+          this.playTone(out, 'triangle', base, base * 0.7, t + off, 0.036, 0.12 * v, 0.001, pan);
+          this.playNoiseBurst(out, t + off, 0.024, 2700 + i * 260, 3.1, 0.09 * v);
         });
         break;
       }
 
+      case 'diceBounce': {
+        // Punchy crisp tabletop wood-gem bounce; 2nd+ bounce is higher & softer
+        const idx = Math.max(0, Math.floor(opts?.step ?? 0));
+        const pitchMult = Math.pow(1.16, Math.min(idx, 4));
+        const gainMult = Math.pow(0.74, Math.min(idx, 4));
+        const pan = idx % 2 === 0 ? -0.18 : 0.18;
+        this.playTone(out, 'triangle', 460 * pitchMult, 165 * pitchMult, t, 0.068, 0.29 * v * gainMult, 0.001, pan);
+        this.playTone(out, 'sine', 1380 * pitchMult, 860 * pitchMult, t, 0.032, 0.13 * v * gainMult, 0.001, pan);
+        this.playNoiseBurst(out, t, 0.032, 2300 * pitchMult, 2.0, 0.16 * v * gainMult);
+        break;
+      }
+
       case 'diceLand': {
-        // Two crisp staggered ivory clacks on soft board felt
-        this.playTone(out, 'triangle', 420, 175, t, 0.065, 0.26 * v, 0.001);
-        this.playNoiseBurst(out, t, 0.035, 1900, 1.8, 0.14 * v);
-        this.playTone(out, 'triangle', 510, 210, t + 0.075, 0.06, 0.22 * v, 0.001);
-        this.playNoiseBurst(out, t + 0.075, 0.03, 2200, 2.0, 0.11 * v);
-        this.playTone(out, 'sine', 660, 480, t + 0.135, 0.035, 0.1 * v, 0.001);
+        // Two crisp staggered lacquer clacks on polished courtyard
+        this.playTone(out, 'triangle', 440, 170, t, 0.065, 0.27 * v, 0.001, -0.16);
+        this.playNoiseBurst(out, t, 0.032, 2000, 1.9, 0.15 * v);
+        this.playTone(out, 'triangle', 530, 210, t + 0.072, 0.058, 0.23 * v, 0.001, 0.16);
+        this.playNoiseBurst(out, t + 0.072, 0.028, 2400, 2.1, 0.12 * v);
+        this.playTone(out, 'sine', 720, 520, t + 0.13, 0.036, 0.11 * v, 0.001);
+        break;
+      }
+
+      case 'diceReveal': {
+        // Dazzling bright arcade sparkle-chime burst when the total pops up
+        this.playTone(out, 'sine', 340, 680, t, 0.09, 0.18 * v, 0.002);
+        const notes = opts?.isDouble
+          ? ['G5', 'B5', 'D6', 'G6', 'B6', 'D7']
+          : ['G5', 'B5', 'D6', 'G6'];
+        notes.forEach((note, i) => {
+          const pan = ((i % 2 === 0 ? -1 : 1) * 0.25);
+          this.playMusicBox(out, n(note), t + i * 0.038, 0.34, 0.2 * v, pan);
+        });
         break;
       }
 
       case 'doubles': {
-        const notes = ['C5', 'E5', 'G5', 'C6', 'E6'];
+        const notes = ['C5', 'E5', 'G5', 'C6', 'E6', 'G6'];
         notes.forEach((note, i) => {
-          this.playMusicBox(out, n(note), t + i * 0.055, 0.34, 0.2 * v);
+          const pan = (i - 2.5) * 0.14;
+          this.playXylophone(out, n(note), t + i * 0.048, 0.32, 0.18 * v, pan);
+          this.playMusicBox(out, n(note), t + i * 0.048 + 0.008, 0.38, 0.16 * v, -pan);
         });
         break;
       }
@@ -772,72 +1035,120 @@ class SoundEngine {
         const rawStep = Math.max(0, Math.floor(opts?.step ?? 0));
         const idx = Math.min(rawStep, HOP_PENTATONIC.length - 1);
         const f = n(HOP_PENTATONIC[idx]);
-        this.playTone(out, 'sine', f * 0.86, f * 1.12, t, 0.078, 0.2 * v, 0.003);
-        this.playTone(out, 'triangle', f * 2, f * 2.05, t + 0.008, 0.04, 0.05 * v, 0.002);
+        this.playTone(out, 'sine', f * 0.84, f * 1.14, t, 0.082, 0.22 * v, 0.0025);
+        this.playTone(out, 'triangle', f * 2, f * 2.08, t + 0.006, 0.042, 0.075 * v, 0.0015);
+        this.playTone(out, 'sine', f * 0.5, f * 0.42, t, 0.04, 0.09 * v, 0.002);
         break;
       }
 
       case 'passGo': {
-        const notes = ['C5', 'E5', 'G5', 'B5', 'C6'];
+        const notes = ['C5', 'E5', 'G5', 'B5', 'C6', 'E6'];
         notes.forEach((note, i) => {
-          this.playMarimba(out, n(note), t + i * 0.06, 0.32, 0.22 * v);
+          this.playXylophone(out, n(note), t + i * 0.052, 0.3, 0.22 * v, (i - 2.5) * 0.12);
         });
-        this.playMusicBox(out, n('G6'), t + 0.3, 0.5, 0.14 * v);
+        this.playMusicBox(out, n('G6'), t + 0.3, 0.52, 0.18 * v);
         break;
       }
 
       case 'buy': {
-        // Cozy ka-ching!
-        this.playNoiseBurst(out, t, 0.032, 3400, 2.2, 0.11 * v);
-        this.playTone(out, 'triangle', 540, 320, t, 0.04, 0.16 * v, 0.001);
-        this.playMusicBox(out, n('E6'), t + 0.055, 0.38, 0.22 * v);
-        this.playMusicBox(out, n('B6'), t + 0.115, 0.46, 0.19 * v);
+        // Juicy deluxe ka-ching!
+        this.playNoiseBurst(out, t, 0.03, 3800, 2.2, 0.12 * v);
+        this.playTone(out, 'triangle', 580, 340, t, 0.042, 0.18 * v, 0.001);
+        this.playMusicBox(out, n('B5'), t + 0.04, 0.24, 0.16 * v, -0.18);
+        this.playMusicBox(out, n('E6'), t + 0.08, 0.38, 0.24 * v, 0.18);
+        this.playMusicBox(out, n('B6'), t + 0.135, 0.48, 0.22 * v, 0);
         break;
       }
 
       case 'coin': {
-        this.playMusicBox(out, n('B5'), t, 0.18, 0.2 * v);
-        this.playMusicBox(out, n('E6'), t + 0.065, 0.32, 0.22 * v);
+        this.playMusicBox(out, n('B5'), t, 0.18, 0.21 * v, -0.12);
+        this.playMusicBox(out, n('E6'), t + 0.06, 0.34, 0.24 * v, 0.12);
+        this.playTone(out, 'sine', n('E6') * 2.5, n('E6') * 2.5, t + 0.06, 0.045, 0.07 * v, 0.001);
+        break;
+      }
+
+      case 'coinStream': {
+        // Rapid cascading bright metallic gold-coin clinks (5–7 micro-clinks)
+        const count = Math.max(4, Math.min(8, Math.floor(opts?.count ?? 6)));
+        for (let i = 0; i < count; i++) {
+          const off = i * 0.048 + (i % 2) * 0.006;
+          const note = COIN_STREAM_NOTES[Math.min(i, COIN_STREAM_NOTES.length - 1)];
+          const f = n(note);
+          const pan = -0.35 + (i / Math.max(1, count - 1)) * 0.7;
+          const amp = (0.14 + (i / count) * 0.06) * v;
+          this.playMusicBox(out, f, t + off, 0.2, amp, pan);
+          this.playTone(out, 'sine', f * 2.75, f * 2.6, t + off, 0.028, amp * 0.32, 0.001, pan);
+        }
         break;
       }
 
       case 'pay': {
         const notes = ['E5', 'C5', 'A4'];
         notes.forEach((note, i) => {
-          this.playMarimba(out, n(note), t + i * 0.055, 0.16, 0.18 * v);
+          this.playMarimba(out, n(note), t + i * 0.052, 0.17, 0.19 * v);
         });
         break;
       }
 
       case 'cardFlip': {
-        this.playNoiseBurst(out, t, 0.11, 2200, 1.1, 0.14 * v, 'bandpass');
-        this.playTone(out, 'sine', 380, 740, t + 0.045, 0.075, 0.12 * v, 0.004);
+        this.playNoiseBurst(out, t, 0.12, 1600, 1.2, 0.16 * v, 'bandpass', 3600, 0.015);
+        this.playTone(out, 'sine', 400, 820, t + 0.04, 0.085, 0.14 * v, 0.004);
+        this.playMusicBox(out, n('G6'), t + 0.095, 0.22, 0.11 * v);
+        break;
+      }
+
+      case 'zoomWhoosh': {
+        // Subtle airy glossy whoosh on camera zoom/swoop
+        const zoomOut = opts?.step === -1;
+        this.playNoiseBurst(
+          out,
+          t,
+          0.24,
+          zoomOut ? 1900 : 480,
+          1.4,
+          0.11 * v,
+          'bandpass',
+          zoomOut ? 420 : 2100,
+          0.07,
+        );
+        this.playTone(
+          out,
+          'sine',
+          zoomOut ? 420 : 240,
+          zoomOut ? 210 : 480,
+          t + 0.01,
+          0.2,
+          0.045 * v,
+          0.06,
+        );
         break;
       }
 
       case 'build': {
-        // Two cute toy hammer knocks + bright house-up triad
-        this.playTone(out, 'triangle', 310, 160, t, 0.05, 0.22 * v, 0.001);
-        this.playTone(out, 'triangle', 370, 190, t + 0.085, 0.05, 0.22 * v, 0.001);
-        ['G5', 'B5', 'D6'].forEach((note, i) => {
-          this.playMarimba(out, n(note), t + 0.16 + i * 0.045, 0.26, 0.18 * v);
+        // Two crisp toy hammer knocks + bright rising house-up triad
+        this.playTone(out, 'triangle', 320, 155, t, 0.05, 0.24 * v, 0.001);
+        this.playNoiseBurst(out, t, 0.02, 2400, 2.2, 0.08 * v);
+        this.playTone(out, 'triangle', 390, 190, t + 0.082, 0.05, 0.24 * v, 0.001);
+        this.playNoiseBurst(out, t + 0.082, 0.02, 2800, 2.2, 0.08 * v);
+        ['G5', 'B5', 'D6', 'G6'].forEach((note, i) => {
+          this.playXylophone(out, n(note), t + 0.155 + i * 0.042, 0.26, 0.19 * v);
         });
         break;
       }
 
       case 'sell': {
         this.playMarimba(out, n('D5'), t, 0.12, 0.18 * v);
-        this.playMarimba(out, n('A4'), t + 0.06, 0.14, 0.16 * v);
-        this.playMusicBox(out, n('E6'), t + 0.125, 0.26, 0.16 * v);
+        this.playMarimba(out, n('A4'), t + 0.058, 0.14, 0.16 * v);
+        this.playMusicBox(out, n('E6'), t + 0.12, 0.28, 0.18 * v);
         break;
       }
 
       case 'jail': {
-        // Playful soft "clang-boop" descending
-        this.playTone(out, 'triangle', 360, 290, t, 0.16, 0.2 * v, 0.002);
-        this.playTone(out, 'sine', 540, 440, t, 0.22, 0.12 * v, 0.002);
-        this.playTone(out, 'sine', 310, 175, t + 0.14, 0.26, 0.22 * v, 0.006);
-        this.playNoiseBurst(out, t, 0.06, 1800, 4.0, 0.09 * v);
+        // Playful crisp iron-bar "clang-boop" descending
+        this.playTone(out, 'triangle', 380, 290, t, 0.16, 0.22 * v, 0.002);
+        this.playTone(out, 'sine', 620, 480, t, 0.24, 0.14 * v, 0.002);
+        this.playTone(out, 'sine', 310, 170, t + 0.14, 0.28, 0.23 * v, 0.006);
+        this.playNoiseBurst(out, t, 0.065, 2100, 4.2, 0.11 * v);
         break;
       }
 
@@ -859,53 +1170,53 @@ class SoundEngine {
         } else if (opts?.step !== undefined && Number.isFinite(opts.step)) {
           mult = Math.pow(2, Math.max(0, Math.min(14, opts.step)) / 12);
         }
-        this.playMarimba(out, n('G5') * mult, t, 0.16, 0.22 * v);
-        this.playTone(out, 'triangle', 420 * mult, 260 * mult, t, 0.04, 0.12 * v, 0.001);
+        this.playXylophone(out, n('G5') * mult, t, 0.16, 0.23 * v);
+        this.playTone(out, 'triangle', 420 * mult, 260 * mult, t, 0.04, 0.13 * v, 0.001);
         break;
       }
 
       case 'auctionWin': {
         // Gavel double tap + cheerful fanfare
-        this.playTone(out, 'triangle', 340, 150, t, 0.055, 0.25 * v, 0.001);
-        this.playTone(out, 'triangle', 340, 150, t + 0.1, 0.055, 0.25 * v, 0.001);
-        ['C5', 'E5', 'G5', 'C6'].forEach((note, i) => {
-          this.playMusicBox(out, n(note), t + 0.19 + i * 0.06, 0.38, 0.2 * v);
+        this.playTone(out, 'triangle', 340, 145, t, 0.055, 0.27 * v, 0.001);
+        this.playTone(out, 'triangle', 360, 155, t + 0.098, 0.055, 0.27 * v, 0.001);
+        ['C5', 'E5', 'G5', 'C6', 'E6'].forEach((note, i) => {
+          this.playMusicBox(out, n(note), t + 0.185 + i * 0.055, 0.38, 0.21 * v);
         });
         break;
       }
 
       case 'tradeOffer': {
-        ['F5', 'A5', 'C6'].forEach((note, i) => {
-          this.playMarimba(out, n(note), t + i * 0.075, 0.24, 0.18 * v);
+        ['F5', 'A5', 'C6', 'F6'].forEach((note, i) => {
+          this.playMarimba(out, n(note), t + i * 0.068, 0.24, 0.19 * v);
         });
         break;
       }
 
       case 'tradeAccept': {
-        ['C5', 'E5', 'G5', 'A5', 'C6'].forEach((note, i) => {
-          this.playMusicBox(out, n(note), t + i * 0.055, 0.36, 0.19 * v);
+        ['C5', 'E5', 'G5', 'A5', 'C6', 'E6'].forEach((note, i) => {
+          this.playMusicBox(out, n(note), t + i * 0.05, 0.38, 0.2 * v);
         });
         break;
       }
 
       case 'outfit': {
         // Cute sparkle pop-twinkle!
-        this.playTone(out, 'sine', 440, 820, t, 0.07, 0.16 * v, 0.002);
-        this.playMusicBox(out, n('C6'), t + 0.03, 0.22, 0.15 * v);
-        this.playMusicBox(out, n('E6'), t + 0.075, 0.24, 0.16 * v);
-        this.playMusicBox(out, n('A6'), t + 0.12, 0.3, 0.15 * v);
+        this.playTone(out, 'sine', 460, 880, t, 0.068, 0.17 * v, 0.002);
+        this.playMusicBox(out, n('C6'), t + 0.028, 0.22, 0.16 * v, -0.2);
+        this.playMusicBox(out, n('E6'), t + 0.072, 0.24, 0.18 * v, 0.2);
+        this.playMusicBox(out, n('A6'), t + 0.115, 0.32, 0.17 * v, 0);
         break;
       }
 
       case 'emote': {
-        this.playTone(out, 'sine', 460, 760, t, 0.08, 0.17 * v, 0.003);
-        this.playTone(out, 'sine', 760, 620, t + 0.06, 0.06, 0.1 * v, 0.002);
+        this.playTone(out, 'sine', 480, 800, t, 0.078, 0.18 * v, 0.0025);
+        this.playTone(out, 'sine', 800, 640, t + 0.058, 0.06, 0.11 * v, 0.002);
         break;
       }
 
       case 'turnStart': {
-        ['G5', 'C6', 'E6'].forEach((note, i) => {
-          this.playMusicBox(out, n(note), t + i * 0.065, 0.32, 0.18 * v);
+        ['G5', 'C6', 'E6', 'G6'].forEach((note, i) => {
+          this.playMusicBox(out, n(note), t + i * 0.058, 0.32, 0.18 * v, (i - 1.5) * 0.14);
         });
         break;
       }
@@ -919,11 +1230,21 @@ class SoundEngine {
             out,
             'triangle',
             f,
-            isLast ? f * 0.88 : f * 0.98,
-            t + i * 0.18,
-            isLast ? 0.55 : 0.17,
-            0.2 * v,
-            0.015,
+            isLast ? f * 0.86 : f * 0.98,
+            t + i * 0.175,
+            isLast ? 0.56 : 0.17,
+            0.22 * v,
+            0.014,
+          );
+          this.playTone(
+            out,
+            'sine',
+            f * 0.5,
+            isLast ? f * 0.43 : f * 0.49,
+            t + i * 0.175,
+            isLast ? 0.56 : 0.17,
+            0.12 * v,
+            0.014,
           );
         });
         break;
@@ -932,25 +1253,25 @@ class SoundEngine {
       case 'victory': {
         const seq: Array<[string, number, number]> = [
           ['C5', 0.0, 0.14],
-          ['E5', 0.1, 0.14],
-          ['G5', 0.2, 0.14],
-          ['C6', 0.31, 0.26],
-          ['G5', 0.49, 0.14],
-          ['C6', 0.61, 0.72],
+          ['E5', 0.095, 0.14],
+          ['G5', 0.19, 0.14],
+          ['C6', 0.295, 0.26],
+          ['G5', 0.47, 0.14],
+          ['C6', 0.585, 0.78],
         ];
         seq.forEach(([note, off, dur]) => {
-          this.playMarimba(out, n(note), t + off, dur + 0.12, 0.24 * v);
-          this.playMusicBox(out, n(note) * 2, t + off + 0.01, dur + 0.2, 0.09 * v);
+          this.playXylophone(out, n(note), t + off, dur + 0.12, 0.25 * v);
+          this.playMusicBox(out, n(note) * 2, t + off + 0.01, dur + 0.22, 0.11 * v);
         });
-        ['E5', 'G5', 'B5', 'E6', 'G6'].forEach((note, i) => {
-          this.playMusicBox(out, n(note), t + 0.62 + i * 0.045, 0.75, 0.13 * v);
+        ['E5', 'G5', 'B5', 'E6', 'G6', 'C7'].forEach((note, i) => {
+          this.playMusicBox(out, n(note), t + 0.6 + i * 0.042, 0.78, 0.14 * v, (i - 2.5) * 0.14);
         });
         break;
       }
 
       case 'error': {
-        this.playTone(out, 'triangle', 330, 275, t, 0.09, 0.18 * v, 0.003);
-        this.playTone(out, 'triangle', 275, 220, t + 0.095, 0.12, 0.18 * v, 0.003);
+        this.playTone(out, 'triangle', 340, 275, t, 0.088, 0.19 * v, 0.0025);
+        this.playTone(out, 'triangle', 275, 215, t + 0.092, 0.125, 0.19 * v, 0.0025);
         break;
       }
     }
