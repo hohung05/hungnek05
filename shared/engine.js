@@ -6,7 +6,6 @@ import {
   BANK_HOTELS,
   BANK_HOUSES,
   BOARD_SIZE,
-  COLOR_GROUPS,
   FESTIVAL_INDEX,
   GO_SALARY,
   GROUP_NAMES,
@@ -139,13 +138,6 @@ function getOwnedTileIndices(state, playerId) {
     }
   }
   return result;
-}
-
-function groupHasAnyHouses(state, group) {
-  if (!group) return false;
-  return getGroupTiles(group).some(
-    (idx) => (state.properties[idx]?.houses ?? 0) > 0
-  );
 }
 
 function getActionActorId(state) {
@@ -309,6 +301,7 @@ function checkForWinner(state, now) {
     state.auction = null;
     state.auctionQueue = null;
     state.pendingBuyTile = null;
+    state.boughtTileThisTurn = null;
     state.pendingUpgradeTile = null;
     state.pendingCard = null;
     state.pendingUtility = null;
@@ -339,6 +332,7 @@ function advanceTurn(state, now) {
   state.doublesCount = 0;
   state.canRollAgain = false;
   state.pendingBuyTile = null;
+  state.boughtTileThisTurn = null;
   state.pendingUpgradeTile = null;
   state.pendingCard = null;
   state.pendingUtility = null;
@@ -372,6 +366,7 @@ function sendToJail(state, player, reasonText, now) {
   player.atAirport = false;
   state.doublesCount = 0;
   state.canRollAgain = false;
+  state.boughtTileThisTurn = null;
   state.pendingUpgradeTile = null;
   state.nextMoveId += 1;
   state.lastMove = {
@@ -413,6 +408,7 @@ function recordForwardMove(state, player, to, collectGo, reason, now) {
     reason,
   };
   if (passedGo) {
+    player.laps = (player.laps ?? 0) + 1;
     player.cash += GO_SALARY;
     pushEvent(
       state,
@@ -476,6 +472,13 @@ function settleAuction(state, now) {
         houses: 0,
         mortgaged: false,
       };
+      if (
+        !state.auctionQueue &&
+        winner.id === getCurrentPlayer(state)?.id &&
+        winner.position === auction.tileIndex
+      ) {
+        state.boughtTileThisTurn = auction.tileIndex;
+      }
       pushEvent(
         state,
         'auction_win',
@@ -514,6 +517,7 @@ function settleAuction(state, now) {
     state.canRollAgain = resumeCanRollAgain;
     if (resumePhase === 'pre_roll') {
       state.doublesCount = 0;
+      state.boughtTileThisTurn = null;
       state.turnNumber += 1;
       const nextP = state.players[resumePlayerIndex];
       if (nextP && nextP.atAirport && !nextP.inJail) {
@@ -769,20 +773,27 @@ function resolveLanding(state, player, tileIndex, opts = {}) {
         return;
       }
       if (prop.ownerId === player.id) {
-        const canOfferUpgrade =
-          tile.type === 'property' &&
-          prop.houses < 5 &&
-          (state.rules.freeBuild || hasFullGroup(state, player.id, tile.group));
-        if (canOfferUpgrade) {
-          state.pendingUpgradeTile = tileIndex;
-          state.phase = 'upgrade_prompt';
+        if (tile.type === 'property' && prop.houses < 5) {
+          if ((player.laps ?? 0) >= 1) {
+            state.pendingUpgradeTile = tileIndex;
+            state.phase = 'upgrade_prompt';
+            pushEvent(
+              state,
+              'move',
+              `${player.name} ghé thăm ${tile.name} — có thể nâng cấp nhà ngay!`,
+              { playerId: player.id, tileIndex },
+              now
+            );
+            return;
+          }
           pushEvent(
             state,
             'move',
-            `${player.name} ghé thăm ${tile.name} — có thể nâng cấp nhà ngay!`,
+            `${player.name} ghé ${tile.name} (cần qua vòng 1 qua ô GO mới được nâng cấp nhà).`,
             { playerId: player.id, tileIndex },
             now
           );
+          state.phase = 'post_roll';
           return;
         }
         pushEvent(
@@ -880,9 +891,9 @@ function executeCardEffect(state, player, card, now) {
       player.jailCards.push(card.deck);
       pushEvent(
         state,
-        'jail_free',
-        `${player.name} cất giữ Thẻ Ra Tù Miễn Phí!`,
-        { playerId: player.id },
+        'jail_card_gain',
+        `🎟️ ${player.name} nhận 1 Thẻ Miễn Tù (đang có ${player.jailCards.length} thẻ)!`,
+        { playerId: player.id, amount: 1 },
         now
       );
       state.phase = 'post_roll';
@@ -1136,20 +1147,11 @@ function validateTradeTerms(state, fromId, toId, terms) {
     if (!tile || !isOwnable(tile) || prop?.ownerId !== fromId) {
       return { ok: false, error: `${from.name} không sở hữu ô này.` };
     }
-    if (tile.type === 'property') {
-      if (state.rules.freeBuild) {
-        if ((prop.houses ?? 0) > 0) {
-          return {
-            ok: false,
-            error: `Ô ${tile.name} đang có nhà — hãy bán nhà hoặc dùng tính năng Rao bán cho người chơi khác.`,
-          };
-        }
-      } else if (groupHasAnyHouses(state, tile.group)) {
-        return {
-          ok: false,
-          error: `Phải bán hết nhà/khách sạn trong nhóm ${GROUP_NAMES[tile.group] ?? tile.group} trước khi giao dịch ${tile.name}.`,
-        };
-      }
+    if (tile.type === 'property' && (prop.houses ?? 0) > 0) {
+      return {
+        ok: false,
+        error: `Ô ${tile.name} đang có nhà — hãy bán nhà hoặc dùng tính năng Rao bán cho người chơi khác.`,
+      };
     }
   }
   for (const idx of requestTiles) {
@@ -1158,20 +1160,11 @@ function validateTradeTerms(state, fromId, toId, terms) {
     if (!tile || !isOwnable(tile) || prop?.ownerId !== toId) {
       return { ok: false, error: `${to.name} không sở hữu ô này.` };
     }
-    if (tile.type === 'property') {
-      if (state.rules.freeBuild) {
-        if ((prop.houses ?? 0) > 0) {
-          return {
-            ok: false,
-            error: `Ô ${tile.name} đang có nhà — hãy bán nhà hoặc dùng tính năng Rao bán cho người chơi khác.`,
-          };
-        }
-      } else if (groupHasAnyHouses(state, tile.group)) {
-        return {
-          ok: false,
-          error: `Phải bán hết nhà/khách sạn trong nhóm ${GROUP_NAMES[tile.group] ?? tile.group} trước khi giao dịch ${tile.name}.`,
-        };
-      }
+    if (tile.type === 'property' && (prop.houses ?? 0) > 0) {
+      return {
+        ok: false,
+        error: `Ô ${tile.name} đang có nhà — hãy bán nhà hoặc dùng tính năng Rao bán cho người chơi khác.`,
+      };
     }
   }
 
@@ -1326,6 +1319,7 @@ export function createInitialGameState(lobbyPlayers, rules = {}, opts = {}) {
     connected: lp.connected !== false,
     cash: STARTING_CASH,
     position: 0,
+    laps: 0,
     inJail: false,
     jailTurns: 0,
     jailCards: [],
@@ -1367,6 +1361,7 @@ export function createInitialGameState(lobbyPlayers, rules = {}, opts = {}) {
     canRollAgain: false,
     lastMove: null,
     pendingBuyTile: null,
+    boughtTileThisTurn: null,
     pendingUpgradeTile: null,
     pendingCard: null,
     pendingUtility: null,
@@ -1518,6 +1513,12 @@ export function getEffectiveRent(state, tileIndex, diceTotal = 7) {
  * @returns {import('./types.d.ts').RuleCheck}
  */
 export function canBuildOn(state, playerId, tileIndex) {
+  if (state.phase === 'debt') {
+    return {
+      ok: false,
+      reason: 'Hãy thanh toán khoản nợ trước khi nâng cấp nhà.',
+    };
+  }
   const isUpgradePromptMatch =
     state.phase === 'upgrade_prompt' &&
     state.pendingUpgradeTile === tileIndex &&
@@ -1539,17 +1540,23 @@ export function canBuildOn(state, playerId, tileIndex) {
   if (prop.houses >= 5) {
     return { ok: false, reason: 'Ô này đã đạt tối đa (1 khách sạn).' };
   }
-  if (!state.rules?.freeBuild) {
-    if (!hasFullGroup(state, playerId, tile.group)) {
-      return { ok: false, reason: 'Cần sở hữu trọn bộ màu để xây nhà.' };
-    }
-    const groupIndices = getGroupTiles(tile.group);
-    const minHouses = Math.min(
-      ...groupIndices.map((idx) => state.properties[idx]?.houses ?? 0)
-    );
-    if (prop.houses > minHouses) {
-      return { ok: false, reason: 'Phải xây đều các ô trong cùng bộ màu.' };
-    }
+  if ((player.laps ?? 0) < 1) {
+    return {
+      ok: false,
+      reason: 'Cần đi qua vòng đầu tiên (qua ô GO) mới được nâng cấp nhà.',
+    };
+  }
+  if (player.position !== tileIndex) {
+    return {
+      ok: false,
+      reason: 'Phải đi vào đúng ô đất này mới được nâng cấp nhà.',
+    };
+  }
+  if (state.boughtTileThisTurn === tileIndex) {
+    return {
+      ok: false,
+      reason: 'Bạn vừa mua ô này — hãy quay lại ở lượt sau để nâng cấp nhà.',
+    };
   }
   const isHotel = prop.houses === 4;
   if (isHotel) {
@@ -1590,15 +1597,6 @@ export function canSellOn(state, playerId, tileIndex) {
   }
   if (prop.houses <= 0) {
     return { ok: false, reason: 'Ô này chưa có nhà nào.' };
-  }
-  if (!state.rules?.freeBuild) {
-    const groupIndices = getGroupTiles(tile.group);
-    const maxHouses = Math.max(
-      ...groupIndices.map((idx) => state.properties[idx]?.houses ?? 0)
-    );
-    if (prop.houses < maxHouses) {
-      return { ok: false, reason: 'Phải bán đều từ ô nhiều nhà nhất trong bộ màu.' };
-    }
   }
   if (prop.houses === 5 && state.bankHouses < 4) {
     return {
@@ -1919,7 +1917,7 @@ function executeActionBody(next, player, playerId, action, opts, now) {
         return { ok: false, error: 'Bạn không ở trong Tù.' };
       }
       if (player.jailCards.length === 0) {
-        return { ok: false, error: 'Bạn không có Thẻ Ra Tù Miễn Phí.' };
+        return { ok: false, error: 'Bạn không có Thẻ Miễn Tù.' };
       }
       const deck = player.jailCards.pop();
       if (deck === 'chance') {
@@ -1932,8 +1930,8 @@ function executeActionBody(next, player, playerId, action, opts, now) {
       pushEvent(
         next,
         'jail_free',
-        `${player.name} dùng Thẻ Ra Tù Miễn Phí và trở lại cuộc chơi!`,
-        { playerId: player.id },
+        `🎟️ ${player.name} dùng 1 Thẻ Miễn Tù để ra khỏi Tù (còn ${player.jailCards.length} thẻ)!`,
+        { playerId: player.id, cardUsed: true, amount: 1 },
         now
       );
       return { ok: true };
@@ -1958,6 +1956,7 @@ function executeActionBody(next, player, playerId, action, opts, now) {
       player.atAirport = false;
       next.doublesCount = 0;
       next.canRollAgain = false;
+      next.boughtTileThisTurn = null;
       player.position = tileIndex;
       next.nextMoveId += 1;
       next.lastMove = {
@@ -1977,6 +1976,7 @@ function executeActionBody(next, player, playerId, action, opts, now) {
         now
       );
       if (passedGo) {
+        player.laps = (player.laps ?? 0) + 1;
         player.cash += GO_SALARY;
         pushEvent(
           next,
@@ -2007,6 +2007,7 @@ function executeActionBody(next, player, playerId, action, opts, now) {
       const isDouble = d1 === d2;
       next.dice = [d1, d2];
       next.canRollAgain = false;
+      next.boughtTileThisTurn = null;
 
       if (player.inJail) {
         if (isDouble) {
@@ -2037,7 +2038,26 @@ function executeActionBody(next, player, playerId, action, opts, now) {
         );
 
         if (player.jailTurns >= MAX_JAIL_TURNS) {
-          if (player.cash >= JAIL_FINE) {
+          if (player.jailCards.length > 0) {
+            const deck = player.jailCards.pop();
+            if (deck === 'chance') {
+              next.chanceDeck.push('chance_jail_free');
+            } else {
+              next.communityDeck.push('community_jail_free');
+            }
+            player.inJail = false;
+            player.jailTurns = 0;
+            pushEvent(
+              next,
+              'jail_free',
+              `🎟️ ${player.name} hết 3 lượt tù — tự dùng 1 Thẻ Miễn Tù để ra tù (còn ${player.jailCards.length} thẻ) và đi ${total} ô!`,
+              { playerId: player.id, cardUsed: true, amount: 1 },
+              now
+            );
+            const target = (player.position + total) % BOARD_SIZE;
+            recordForwardMove(next, player, target, true, 'roll', now);
+            resolveLanding(next, player, target, { now, diceTotal: total });
+          } else if (player.cash >= JAIL_FINE) {
             player.cash -= JAIL_FINE;
             player.inJail = false;
             player.jailTurns = 0;
@@ -2145,6 +2165,7 @@ function executeActionBody(next, player, playerId, action, opts, now) {
       prop.houses = 0;
       prop.mortgaged = false;
       next.pendingBuyTile = null;
+      next.boughtTileThisTurn = tileIndex;
       next.phase = 'post_roll';
       pushEvent(
         next,
@@ -2398,6 +2419,10 @@ function executeActionBody(next, player, playerId, action, opts, now) {
         next.bankHouses -= 1;
       }
       syncSaleOffersForTile(next, tileIndex);
+      if (next.phase === 'upgrade_prompt' && next.pendingUpgradeTile === tileIndex) {
+        next.pendingUpgradeTile = null;
+        next.phase = 'post_roll';
+      }
       pushEvent(
         next,
         'build',
@@ -3138,7 +3163,7 @@ export function chooseBotAction(state, botId) {
     ) {
       return { type: 'FLY_TO_TILE', tileIndex: FESTIVAL_INDEX };
     }
-    // 2. Fly to best affordable unowned property (factoring in +$200 when passing GO!)
+    // 2. Evaluate best affordable unowned property (factoring in +$200 when passing GO!)
     let bestUnowned = -1;
     let bestScore = -1;
     for (const tile of TILES) {
@@ -3154,18 +3179,17 @@ export function chooseBotAction(state, botId) {
         bestUnowned = tile.index;
       }
     }
-    if (bestUnowned !== -1) {
-      return { type: 'FLY_TO_TILE', tileIndex: bestUnowned };
-    }
-    // 3. Fly to own upgradable street if rich enough
+    // 3. Evaluate best own upgradable street (requires laps >= 1 after flight!)
     let bestUpgrade = -1;
     let bestUpgradeRent = -1;
     for (const idx of owned) {
       const tile = TILES[idx];
       const prop = state.properties[idx];
       if (!tile || tile.type !== 'property' || !prop || prop.houses >= 5) continue;
-      if (!state.rules.freeBuild && !hasFullGroup(state, botId, tile.group)) continue;
-      const bonusGo = idx < AIRPORT_INDEX ? GO_SALARY : 0;
+      const willPassGo = idx < AIRPORT_INDEX;
+      const lapsAfterFlight = (bot.laps ?? 0) + (willPassGo ? 1 : 0);
+      if (lapsAfterFlight < 1) continue;
+      const bonusGo = willPassGo ? GO_SALARY : 0;
       const cost = tile.houseCost ?? 0;
       if (bot.cash + bonusGo < cost + 160) continue;
       const nextRent = tile.rents?.[Math.min(5, prop.houses + 1)] ?? 0;
@@ -3174,15 +3198,30 @@ export function chooseBotAction(state, botId) {
         bestUpgrade = idx;
       }
     }
+    if (
+      bestUpgrade !== -1 &&
+      (bot.laps ?? 0) >= 1 &&
+      owned.length >= 3 &&
+      bot.cash >= (TILES[bestUpgrade].houseCost ?? 0) + 300 &&
+      bestUpgradeRent >= 150
+    ) {
+      return { type: 'FLY_TO_TILE', tileIndex: bestUpgrade };
+    }
+    if (bestUnowned !== -1) {
+      return { type: 'FLY_TO_TILE', tileIndex: bestUnowned };
+    }
     if (bestUpgrade !== -1) {
       return { type: 'FLY_TO_TILE', tileIndex: bestUpgrade };
     }
-    // 4. Safe fallback: fly to GO (#0) for +$200!
+    // 4. Safe fallback: fly to GO (#0) for +$200 and +1 lap!
     return { type: 'FLY_TO_TILE', tileIndex: 0 };
   }
 
   if (state.phase === 'pre_roll') {
     if (bot.inJail) {
+      if (bot.jailCards.length > 0) {
+        return { type: 'USE_JAIL_CARD' };
+      }
       let opponentBuildings = 0;
       for (const tile of TILES) {
         if (!isOwnable(tile)) continue;
@@ -3192,46 +3231,15 @@ export function chooseBotAction(state, botId) {
         }
       }
       const lateGame = opponentBuildings >= 6;
-      if (!lateGame) {
-        if (bot.jailCards.length > 0) return { type: 'USE_JAIL_CARD' };
-        if (bot.cash >= 250) return { type: 'PAY_JAIL_FINE' };
-      } else if (bot.jailTurns >= 2 && bot.jailCards.length > 0) {
-        return { type: 'USE_JAIL_CARD' };
+      if (!lateGame && bot.cash >= 250) {
+        return { type: 'PAY_JAIL_FINE' };
       }
     }
     return { type: 'ROLL_DICE' };
   }
 
   if (state.phase === 'post_roll') {
-    // Build houses/hotels on highest-priority full groups first, then any street if freeBuild
-    const sortedGroups = [...COLOR_GROUPS].sort(
-      (a, b) =>
-        (/** @type {Record<string, number>} */ (BOT_GROUP_PRIORITY)[b] ?? 1) -
-        (/** @type {Record<string, number>} */ (BOT_GROUP_PRIORITY)[a] ?? 1)
-    );
-    for (const group of sortedGroups) {
-      if (!hasFullGroup(state, botId, group)) continue;
-      for (const idx of getGroupTiles(group)) {
-        const check = canBuildOn(state, botId, idx);
-        if (check.ok && bot.cash >= (check.cost ?? 0) + 220) {
-          return { type: 'BUILD_HOUSE', tileIndex: idx };
-        }
-      }
-    }
-    if (state.rules.freeBuild) {
-      for (const group of sortedGroups) {
-        if (hasFullGroup(state, botId, group)) continue;
-        for (const idx of getGroupTiles(group)) {
-          const prop = state.properties[idx];
-          if (!prop || prop.houses >= 2) continue;
-          const check = canBuildOn(state, botId, idx);
-          if (check.ok && bot.cash >= (check.cost ?? 0) + 450) {
-            return { type: 'BUILD_HOUSE', tileIndex: idx };
-          }
-        }
-      }
-    }
-
+    // Bots do not attempt remote building; upgrades are decided cleanly in upgrade_prompt.
     if (state.canRollAgain) {
       return { type: 'ROLL_DICE' };
     }

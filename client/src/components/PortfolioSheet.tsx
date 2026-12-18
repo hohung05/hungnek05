@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Minus, Plus, Tag, X } from 'lucide-react';
 import type { GameAction, GameState, RuleCheck, TileGroup } from '@shared/types';
 import {
@@ -7,6 +7,7 @@ import {
   GROUP_TILES,
   TILES,
 } from '@shared/boardData.js';
+import { getRingColor } from '@shared/cosmetics.js';
 import {
   canBuildOn,
   canSellOn,
@@ -50,6 +51,8 @@ function fmt(amount: number | undefined): string {
   return Math.round(amount ?? 0).toLocaleString('en-US');
 }
 
+type PortfolioFilter = 'all' | 'built' | 'selling';
+
 export function PortfolioSheet({
   open,
   game,
@@ -62,22 +65,38 @@ export function PortfolioSheet({
 }: PortfolioSheetProps) {
   const [viewingId, setViewingId] = useState<string>(initialPlayerId || myPlayerId);
   const [confirmBankTile, setConfirmBankTile] = useState<number | null>(null);
+  const [filter, setFilter] = useState<PortfolioFilter>('all');
 
   useEffect(() => {
     if (open) {
       setViewingId(initialPlayerId || myPlayerId);
       setConfirmBankTile(null);
+      setFilter('all');
     }
   }, [open, initialPlayerId, myPlayerId]);
 
   useEffect(() => {
     setConfirmBankTile(null);
+    setFilter('all');
   }, [viewingId]);
 
   const player = useMemo(
     () => game.players.find((p) => p.id === viewingId) ?? game.players[0],
     [game.players, viewingId]
   );
+
+  const saleOffers = useMemo(() => game.saleOffers ?? [], [game.saleOffers]);
+
+  const sellingTileSet = useMemo(() => {
+    const set = new Set<number>();
+    if (!player) return set;
+    for (const offer of saleOffers) {
+      if (offer.sellerId === player.id) {
+        set.add(offer.tileIndex);
+      }
+    }
+    return set;
+  }, [saleOffers, player]);
 
   const ownedGroups = useMemo(() => {
     if (!player) return [];
@@ -96,13 +115,54 @@ export function PortfolioSheet({
     return result;
   }, [game.properties, player]);
 
+  const counts = useMemo(() => {
+    let total = 0;
+    let built = 0;
+    let selling = 0;
+    for (const grp of ownedGroups) {
+      for (const idx of grp.ownedIndices) {
+        total += 1;
+        if ((game.properties[idx]?.houses ?? 0) > 0) built += 1;
+        if (sellingTileSet.has(idx)) selling += 1;
+      }
+    }
+    return { total, built, selling };
+  }, [ownedGroups, game.properties, sellingTileSet]);
+
+  const displayedGroups = useMemo(() => {
+    if (filter === 'all') return ownedGroups;
+    const filtered: Array<{
+      group: TileGroup;
+      total: number;
+      ownedCount: number;
+      ownedIndices: number[];
+    }> = [];
+    for (const grp of ownedGroups) {
+      const matching = grp.ownedIndices.filter((idx) =>
+        filter === 'built'
+          ? (game.properties[idx]?.houses ?? 0) > 0
+          : sellingTileSet.has(idx)
+      );
+      if (matching.length > 0) {
+        filtered.push({
+          group: grp.group,
+          total: grp.total,
+          ownedCount: grp.ownedIndices.length,
+          ownedIndices: matching,
+        });
+      }
+    }
+    return filtered;
+  }, [ownedGroups, filter, game.properties, sellingTileSet]);
+
   if (!open || !player) return null;
 
   const isOwnerMe = player.id === myPlayerId && !player.bankrupt;
   const netWorth = getNetWorth(game, player.id);
   const jailCount = player.jailCards?.length ?? 0;
+  const laps = player.laps ?? 0;
+  const ownerHex = getRingColor(player.avatar.ringColor).hex;
   const canCreateSale = isOwnerMe && game.phase !== 'auction' && game.phase !== 'finished';
-  const saleOffers = game.saleOffers ?? [];
 
   return (
     <div className="mp-overlay" onClick={onClose} role="dialog" aria-modal="true">
@@ -150,11 +210,73 @@ export function PortfolioSheet({
                 ${netWorth.toLocaleString('en-US')}
               </div>
             </div>
-            <div className="mp-stat-box">
+            <div className={`mp-stat-box ${jailCount > 0 ? 'mp-stat-box--highlight' : ''}`}>
               <div className="mp-stat-box__label">Thẻ Miễn Tù</div>
-              <div className="mp-stat-box__val mp-num">{jailCount}</div>
+              <div
+                className="mp-stat-box__val mp-num"
+                style={jailCount > 0 ? { color: '#117339' } : undefined}
+              >
+                {jailCount}
+              </div>
             </div>
           </div>
+
+          <div
+            className={`mp-portfolio-banner ${
+              laps < 1 ? 'mp-portfolio-banner--locked' : 'mp-portfolio-banner--unlocked'
+            }`}
+          >
+            {laps < 1 ? (
+              <span>
+                🔒 Vòng 1 — Đi qua ô GO để mở khóa nâng cấp nhà (vào đúng ô đất mới nâng cấp được).
+              </span>
+            ) : (
+              <span>
+                ✨ Vòng {laps + 1} — Nâng cấp nhà đã mở! Dừng đúng ô đất của bạn để xây.
+              </span>
+            )}
+          </div>
+
+          {counts.total >= 3 && (
+            <div className="mp-filter-row no-scrollbar" role="tablist" aria-label="Lọc tài sản">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'all'}
+                className={`mp-filter-chip mp-num ${filter === 'all' ? 'is-active' : ''}`}
+                onClick={() => {
+                  soundEngine.play('click');
+                  setFilter('all');
+                }}
+              >
+                Tất cả ({counts.total})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'built'}
+                className={`mp-filter-chip mp-num ${filter === 'built' ? 'is-active' : ''}`}
+                onClick={() => {
+                  soundEngine.play('click');
+                  setFilter('built');
+                }}
+              >
+                Có nhà ({counts.built})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter === 'selling'}
+                className={`mp-filter-chip mp-num ${filter === 'selling' ? 'is-active' : ''}`}
+                onClick={() => {
+                  soundEngine.play('click');
+                  setFilter('selling');
+                }}
+              >
+                Đang rao ({counts.selling})
+              </button>
+            </div>
+          )}
 
           {ownedGroups.length === 0 ? (
             <div className="mp-empty">
@@ -162,9 +284,30 @@ export function PortfolioSheet({
                 ? 'Bạn chưa sở hữu ô đất nào. Hãy mua đất hoặc tham gia đấu giá nhé!'
                 : `${player.name} chưa sở hữu ô đất nào.`}
             </div>
+          ) : displayedGroups.length === 0 ? (
+            <div className="mp-empty">
+              <div>
+                {filter === 'built'
+                  ? 'Chưa có ô đất nào đã xây nhà hoặc khách sạn.'
+                  : 'Hiện không có ô đất nào đang rao bán.'}
+              </div>
+              <button
+                type="button"
+                className="mp-mini-btn"
+                style={{ marginTop: 10 }}
+                onClick={() => {
+                  soundEngine.play('click');
+                  setFilter('all');
+                }}
+              >
+                Xem tất cả ({counts.total})
+              </button>
+            </div>
           ) : (
-            ownedGroups.map(({ group, total, ownedIndices }) => {
-              const isFull = ownedIndices.length === total;
+            displayedGroups.map((entry) => {
+              const { group, total, ownedIndices } = entry;
+              const ownedCount = 'ownedCount' in entry ? entry.ownedCount : ownedIndices.length;
+              const isFull = ownedCount === total;
               const isStreetGroup = group !== 'railroad' && group !== 'utility';
               return (
                 <section key={group} className="mp-group-card">
@@ -177,7 +320,7 @@ export function PortfolioSheet({
                       <span>{GROUP_NAMES[group]}</span>
                     </div>
                     <span className={`mp-group-prog ${isFull ? 'mp-group-prog--full' : ''}`}>
-                      {isFull ? 'TRỌN BỘ ✓' : `${ownedIndices.length}/${total}`}
+                      {isFull ? 'TRỌN BỘ ✓' : `${ownedCount}/${total}`}
                     </span>
                   </div>
 
@@ -187,6 +330,7 @@ export function PortfolioSheet({
                     const houses = prop?.houses ?? 0;
                     const isFestival = game.festival?.tileIndex === idx;
                     const festivalMult = isFestival ? (game.festival?.multiplier ?? 2) : 1;
+                    const isHere = !player.bankrupt && player.position === idx;
 
                     const effectiveRent = getEffectiveRent(game, idx);
                     const rentLabel =
@@ -214,11 +358,14 @@ export function PortfolioSheet({
                         : game.players.find((p) => p.id === activeOffer.buyerId)?.name ?? 'Đối thủ'
                       : '';
                     const isConfirmingBank = confirmBankTile === idx;
+                    const promoteUpgradeBtn = isHere && isOwnerMe && buildRes.ok;
 
                     return (
                       <div
                         key={idx}
-                        className={`mp-prop-row ${isFestival ? 'mp-prop-row--festival' : ''}`}
+                        className={`mp-prop-row ${isFestival ? 'mp-prop-row--festival' : ''} ${
+                          isHere ? 'mp-prop-row--here' : ''
+                        }`}
                       >
                         <div className="mp-prop-top">
                           <button
@@ -235,24 +382,29 @@ export function PortfolioSheet({
                                 style={{ background: GROUP_COLORS[group] }}
                               />
                               <span className="mp-truncate">{tile.name}</span>
+                              {isHere && <span className="mp-here-pill">📍 Đang đứng</span>}
                               {isFestival && (
                                 <span className="mp-fest-tag mp-num">🏆 ×{festivalMult}</span>
                               )}
                             </span>
                             <span className="mp-prop-sub mp-num">
                               {houses > 0 && (
-                                <span
-                                  className="mp-houses-mini"
-                                  aria-label={houses === 5 ? '1 khách sạn' : `${houses} nhà`}
-                                >
-                                  {houses === 5 ? (
-                                    <span className="mp-h-pip mp-h-pip--hotel" />
-                                  ) : (
-                                    Array.from({ length: houses }).map((_, i) => (
-                                      <span key={i} className="mp-h-pip" />
-                                    ))
-                                  )}
-                                </span>
+                                <>
+                                  <span
+                                    className="mp-houses-mini"
+                                    style={{ '--owner-color': ownerHex } as CSSProperties}
+                                    aria-label={houses === 5 ? '1 khách sạn' : `${houses} nhà`}
+                                  >
+                                    {houses === 5 ? (
+                                      <span className="mp-h-pip mp-h-pip--hotel" />
+                                    ) : (
+                                      Array.from({ length: houses }).map((_, i) => (
+                                        <span key={i} className="mp-h-pip" />
+                                      ))
+                                    )}
+                                  </span>
+                                  <span>{houses === 5 ? '1 KS •' : `${houses} nhà •`}</span>
+                                </>
                               )}
                               {tile.houseCost ? (
                                 <span>Xây ${fmt(tile.houseCost)}</span>
@@ -299,7 +451,11 @@ export function PortfolioSheet({
                               <>
                                 <button
                                   type="button"
-                                  className="mp-mini-btn mp-mini-btn--plus"
+                                  className={`mp-mini-btn ${
+                                    promoteUpgradeBtn
+                                      ? 'mp-mini-btn--upgrade-here'
+                                      : 'mp-mini-btn--plus'
+                                  }`}
                                   disabled={!buildRes.ok}
                                   title={
                                     buildRes.reason ||
@@ -314,6 +470,9 @@ export function PortfolioSheet({
                                   }}
                                 >
                                   <Plus size={13} strokeWidth={3} />
+                                  {promoteUpgradeBtn && (
+                                    <span>{houses === 4 ? 'Nâng KS' : 'Nâng cấp'}</span>
+                                  )}
                                 </button>
                                 <button
                                   type="button"
@@ -391,6 +550,10 @@ export function PortfolioSheet({
                               </button>
                             )}
                           </div>
+                        )}
+
+                        {isOwnerMe && isHere && isStreetGroup && !buildRes.ok && buildRes.reason && (
+                          <div className="mp-prop-build-hint">💡 {buildRes.reason}</div>
                         )}
                       </div>
                     );

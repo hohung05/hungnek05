@@ -13,7 +13,7 @@ export const TILE_HEIGHT = 0.42;
 export const TILE_GAP = 0.035;
 export const TILE_STEP = TILE_W + TILE_GAP;
 
-export const COLOR_BAR_DEPTH = 0.48;
+export const COLOR_BAR_DEPTH = 0.52;
 export const COLOR_BAR_HEIGHT = 0.028;
 
 export const BOARD_SPAN = CORNER_SIZE * 2 + TILE_W * 9 + TILE_GAP * 10; // 12.43
@@ -28,7 +28,7 @@ export const OCEAN_HORIZON_COLOR = 0x1d9cb5;
 
 export const CAMERA_DEFAULTS = {
   vFov: 44,
-  overviewPitch: 0.88,
+  overviewPitch: 0.86,
   followPitch: 0.62,
   inspectPitch: 0.56,
   followZoom: 0.56,
@@ -353,7 +353,7 @@ export function getTokenSlotPosition(
 export function getOverviewCameraDistance(
   aspect: number,
   vFovDeg: number,
-  marginFactor = 0.99,
+  marginFactor = 0.94,
   pitchRad: number = CAMERA_DEFAULTS.overviewPitch
 ): number {
   const safeAspect = Math.max(0.32, Math.min(2.6, aspect || 0.5));
@@ -361,10 +361,10 @@ export function getOverviewCameraDistance(
   const tanV = Math.tan(halfFovRad);
   const tanH = tanV * safeAspect;
 
-  // Rounded gold rim shaves diagonal overhang, letting the 40-tile diamond fill ~96-98% cleanly
-  const effectiveHalf = BOARD_HALF + RIM_OVERHANG * 0.85;
+  // Frame the 40-tile 3D diamond to fill ~98% of portrait width with zero corner clipping
+  const effectiveHalf = BOARD_HALF + RIM_OVERHANG * 1.32;
   const diagHalf = effectiveHalf * Math.SQRT2;
-  const margin = Math.max(0.9, marginFactor);
+  const margin = Math.max(0.86, marginFactor);
 
   // Horizontal fit against the left/right diamond corners (which sit on the focal depth plane).
   const distH = (diagHalf * margin) / tanH;

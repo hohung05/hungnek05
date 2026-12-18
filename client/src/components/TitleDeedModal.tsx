@@ -19,6 +19,7 @@ import {
   getPropertyBankSellValue,
   hasFullGroup,
 } from '@shared/engine.js';
+import { getRingColor } from '@shared/cosmetics.js';
 import type { GameAction, GameState, RuleCheck, TileDef } from '@shared/types';
 import MascotAvatar from './MascotAvatar';
 import '../styles/board.css';
@@ -103,6 +104,7 @@ export function TitleDeedModal({
     : null;
   const me = game.players.find((p) => p.id === myPlayerId) ?? null;
   const ownedByMe = Boolean(owner && owner.id === myPlayerId);
+  const ownerHex = owner ? getRingColor(owner.avatar.ringColor).hex : '#21bf60';
   const houses = prop?.houses ?? 0;
   const { bg, light } = getHeaderBg(tile);
 
@@ -158,11 +160,19 @@ export function TitleDeedModal({
 
   const disabledHint = (() => {
     if (!ownedByMe) return null;
+    if (tile.type === 'property' && !buildCheck.ok && buildCheck.reason) {
+      if (isMyTurn || inDebt) {
+        return buildCheck.reason;
+      }
+      if ((me?.laps ?? 0) < 1) {
+        return 'Cần đi qua vòng đầu tiên (qua ô GO) và vào đúng ô đất trong lượt của bạn mới được nâng cấp nhà.';
+      }
+      return buildCheck.reason;
+    }
     if (!isMyTurn && !inDebt) {
       return 'Nâng cấp & bán cho Ngân hàng chỉ mở trong lượt của bạn (hoặc khi trả nợ). Bạn vẫn có thể rao bán cho người chơi khác!';
     }
     const reasons = [
-      !buildCheck.ok && tile.type === 'property' ? buildCheck.reason : null,
       !sellHouseCheck.ok && houses > 0 ? sellHouseCheck.reason : null,
       !sellBankCheck.ok ? sellBankCheck.reason : null,
     ].filter(Boolean);
@@ -353,9 +363,27 @@ export function TitleDeedModal({
                       </span>
                     </div>
                     {houses === 5 ? (
-                      <span className="mpb-badge mpb-badge--danger">1 Khách sạn</span>
+                      <span
+                        className="mp-deed-house-badge"
+                        style={{ '--owner-color': ownerHex } as CSSProperties}
+                      >
+                        <span className="mp-houses-mini" aria-hidden="true">
+                          <span className="mp-h-pip mp-h-pip--hotel" />
+                        </span>
+                        <span>1 Khách sạn</span>
+                      </span>
                     ) : houses > 0 ? (
-                      <span className="mpb-badge mpb-badge--mint">{houses} Nhà</span>
+                      <span
+                        className="mp-deed-house-badge"
+                        style={{ '--owner-color': ownerHex } as CSSProperties}
+                      >
+                        <span className="mp-houses-mini" aria-hidden="true">
+                          {Array.from({ length: houses }).map((_, i) => (
+                            <span key={i} className="mp-h-pip" />
+                          ))}
+                        </span>
+                        <span>{houses} Nhà</span>
+                      </span>
                     ) : fullSet ? (
                       <span className="mpb-badge mpb-badge--mint">Trọn bộ ×2</span>
                     ) : (

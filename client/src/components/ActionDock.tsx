@@ -34,6 +34,7 @@ import {
   isOwnable,
 } from '@shared/boardData.js';
 import { canBuildOn, getEffectiveRent } from '@shared/engine.js';
+import { getRingColor } from '@shared/cosmetics.js';
 import type { GameAction, GameState, PlayerState, TileDef } from '@shared/types';
 import MascotAvatar from './MascotAvatar';
 import '../styles/board.css';
@@ -104,7 +105,13 @@ function getWaitingMessage(game: GameState, current: PlayerState | undefined): s
 }
 
 /* Crisp compact SVG icons matching ZingPlay-style tier cards */
-function TierHouseIcon({ level }: { level: 0 | 1 | 2 | 3 | 4 | 5 }) {
+function TierHouseIcon({
+  level,
+  ownerHex,
+}: {
+  level: 0 | 1 | 2 | 3 | 4 | 5;
+  ownerHex?: string;
+}) {
   if (level === 0) {
     return (
       <svg width="20" height="16" viewBox="0 0 24 20" aria-hidden="true">
@@ -114,10 +121,12 @@ function TierHouseIcon({ level }: { level: 0 | 1 | 2 | 3 | 4 | 5 }) {
       </svg>
     );
   }
+  const hotelFill = ownerHex || '#E63946';
+  const houseRoofFill = ownerHex || '#2CC36B';
   if (level === 5) {
     return (
       <svg width="20" height="18" viewBox="0 0 24 22" aria-hidden="true">
-        <rect x="4" y="6" width="16" height="13" rx="2" fill="#E63946" stroke="#5A1018" strokeWidth="1.8" />
+        <rect x="4" y="6" width="16" height="13" rx="2" fill={hotelFill} stroke="#4A1A0C" strokeWidth="1.8" />
         <path d="M2.5 7.5 L12 2 L21.5 7.5 Z" fill="#FFC947" stroke="#6E4400" strokeWidth="1.6" strokeLinejoin="round" />
         <rect x="7" y="10" width="3" height="2.6" rx="0.6" fill="#FFF6C2" />
         <rect x="14" y="10" width="3" height="2.6" rx="0.6" fill="#FFF6C2" />
@@ -129,8 +138,8 @@ function TierHouseIcon({ level }: { level: 0 | 1 | 2 | 3 | 4 | 5 }) {
     <span className="mpb-tier-houses" aria-hidden="true">
       {Array.from({ length: level }, (_, i) => (
         <svg key={i} width="12" height="13" viewBox="0 0 14 15">
-          <rect x="2.2" y="6.2" width="9.6" height="7" rx="1.2" fill="#FFFDF5" stroke="#1E5C35" strokeWidth="1.5" />
-          <path d="M1 7 L7 2 L13 7 Z" fill="#2CC36B" stroke="#1E5C35" strokeWidth="1.5" strokeLinejoin="round" />
+          <rect x="2.2" y="6.2" width="9.6" height="7" rx="1.2" fill="#FFFDF5" stroke="#361E11" strokeWidth="1.4" />
+          <path d="M1 7 L7 2 L13 7 Z" fill={houseRoofFill} stroke="#361E11" strokeWidth="1.4" strokeLinejoin="round" />
           <rect x="5.6" y="9.2" width="2.8" height="3.8" rx="0.5" fill="#F4A261" />
         </svg>
       ))}
@@ -1015,6 +1024,7 @@ export function ActionDock({
       const nextRent = (tile.rents?.[nextHouses] ?? 0) * festivalMult;
       const buildCheck = canBuildOn(game, currentPlayer.id, tile.index);
       const shortfall = Math.max(0, houseCost - currentPlayer.cash);
+      const ownerHex = getRingColor(currentPlayer.avatar.ringColor).hex;
 
       return (
         <div className="mpb-dock">
@@ -1041,7 +1051,7 @@ export function ActionDock({
                 <div className="mpb-upgrade-stage">
                   <div className="mpb-upgrade-stage-lbl">{getTierLabel(curHouses)}</div>
                   <div className="mpb-upgrade-stage-icon">
-                    <TierHouseIcon level={curHouses} />
+                    <TierHouseIcon level={curHouses} ownerHex={ownerHex} />
                   </div>
                   <div className="mpb-upgrade-stage-rent mp-num">{fmt(currentRent)}</div>
                 </div>
@@ -1053,7 +1063,7 @@ export function ActionDock({
                 <div className="mpb-upgrade-stage is-next">
                   <div className="mpb-upgrade-stage-lbl">{getTierLabel(nextHouses)}</div>
                   <div className="mpb-upgrade-stage-icon">
-                    <TierHouseIcon level={nextHouses} />
+                    <TierHouseIcon level={nextHouses} ownerHex={ownerHex} />
                   </div>
                   <div className="mpb-upgrade-stage-rent mp-num">
                     {fmt(nextRent)}
@@ -1115,7 +1125,8 @@ export function ActionDock({
   // 6. PRE-ROLL (my turn)
   if (game.phase === 'pre_roll' && isMyTurn && currentPlayer && !currentPlayer.isBot) {
     if (currentPlayer.inJail) {
-      const hasJailCard = (currentPlayer.jailCards?.length ?? 0) > 0;
+      const jailCardsCount = currentPlayer.jailCards?.length ?? 0;
+      const hasJailCard = jailCardsCount > 0;
       const canPayFine = currentPlayer.cash >= JAIL_FINE;
       const jailAttempt = Math.min(3, (currentPlayer.jailTurns ?? 0) + 1);
       return (
@@ -1144,9 +1155,11 @@ export function ActionDock({
               <div className="mpb-prison-info">
                 <div className="mpb-prison-name">{currentPlayer.name} đang bị giam</div>
                 <div className="mpb-prison-desc">
-                  {jailAttempt >= 3
-                    ? `Lượt cuối! Tung đôi hoặc đóng ${fmt(JAIL_FINE)} để ra tù.`
-                    : `Tung đôi để thoát miễn phí, hoặc đóng bảo lãnh ${fmt(JAIL_FINE)}.`}
+                  {hasJailCard
+                    ? `Dùng 1 Thẻ Miễn Tù để ra tù ngay (còn ${jailCardsCount} thẻ), tung đôi, hoặc bảo lãnh ${fmt(JAIL_FINE)}.`
+                    : jailAttempt >= 3
+                      ? `Lượt cuối! Tung đôi hoặc đóng ${fmt(JAIL_FINE)} để ra tù.`
+                      : `Tung đôi để thoát miễn phí, hoặc đóng bảo lãnh ${fmt(JAIL_FINE)}.`}
                 </div>
               </div>
             </div>
@@ -1155,7 +1168,7 @@ export function ActionDock({
               <button
                 type="button"
                 className="mpb-jbtn mpb-jbtn--coral mpb-jbtn--sm"
-                style={{ flex: 0.96 }}
+                style={{ flex: hasJailCard ? 0.88 : 0.96 }}
                 disabled={isRolling}
                 onClick={() => onAction({ type: 'ROLL_DICE' })}
               >
@@ -1166,7 +1179,7 @@ export function ActionDock({
               <button
                 type="button"
                 className="mpb-jbtn mpb-jbtn--gold mpb-jbtn--sm"
-                style={{ flex: 1.08 }}
+                style={{ flex: hasJailCard ? 1.02 : 1.08 }}
                 disabled={!canPayFine || isRolling}
                 onClick={() => onAction({ type: 'PAY_JAIL_FINE' })}
               >
@@ -1178,12 +1191,14 @@ export function ActionDock({
                 <button
                   type="button"
                   className="mpb-jbtn mpb-jbtn--mint mpb-jbtn--sm"
-                  style={{ flex: 1.06 }}
+                  style={{ flex: 1.24 }}
                   disabled={isRolling}
                   onClick={() => onAction({ type: 'USE_JAIL_CARD' })}
                 >
                   <KeyRound size={13} strokeWidth={2.6} />
-                  <span>Thẻ Miễn Tù</span>
+                  <span>
+                    {jailCardsCount > 1 ? `Thẻ Miễn Tù (${jailCardsCount})` : 'Thẻ Miễn Tù (-1)'}
+                  </span>
                 </button>
               )}
             </div>

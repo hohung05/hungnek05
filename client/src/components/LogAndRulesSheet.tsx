@@ -62,6 +62,7 @@ function classifyLogTone(type?: string, text?: string): FeedEntry['tone'] {
     t === 'festival' ||
     t === 'win' ||
     t === 'auction_win' ||
+    t === 'jail_card_gain' ||
     t === 'jail_free' ||
     t === 'good'
   ) {
@@ -487,8 +488,8 @@ export function LogAndRulesSheet({
                 </li>
                 <li>
                   Giá đất, bảng tiền thuê và giá xây nhà giữ đúng chuẩn{' '}
-                  <strong>Hasbro C1009</strong> với giới hạn Ngân hàng <strong>32 nhà xanh</strong>{' '}
-                  và <strong>12 khách sạn đỏ</strong>.
+                  <strong>Hasbro C1009</strong> với giới hạn Ngân hàng <strong>32 nhà</strong> và{' '}
+                  <strong>12 khách sạn</strong> (hiển thị theo <strong>màu chủ sở hữu</strong>).
                 </li>
                 <li>
                   <strong>Thuế Thu Nhập:</strong> nộp <strong>$200</strong>.{' '}
@@ -506,9 +507,11 @@ export function LogAndRulesSheet({
                   <strong>đấu giá công khai</strong> (khởi điểm $1, mọi người đều có thể tham gia).
                 </li>
                 <li>
-                  <strong>Nâng cấp nhà ngay:</strong> khi dừng ở ô đất của mình sẽ hiện bảng hỏi
-                  nâng cấp nhà / khách sạn ngay lập tức (có thể tắt luật xây tự do trong phòng chờ
-                  để chơi luật chỉ xây khi đủ bộ màu &amp; xây đều).
+                  <strong>Nâng cấp nhà:</strong> bạn phải đi qua{' '}
+                  <strong>vòng đầu tiên (qua ô GO)</strong> và{' '}
+                  <strong>dừng chân đúng tại ô đất của mình</strong> mới được nâng cấp nhà / khách
+                  sạn (không thể nâng cấp ngay ở lượt vừa mua ô đất); mỗi căn nhà/khách sạn mang{' '}
+                  <strong>màu của chủ sở hữu</strong>.
                 </li>
                 <li>
                   Sở hữu <strong>trọn bộ màu</strong> (chưa xây nhà) giúp nhân đôi{' '}
@@ -565,8 +568,13 @@ export function LogAndRulesSheet({
                 <li>
                   <strong>Vào Tù (#10):</strong> bị đưa vào tù khi tung <strong>3 đôi liên tiếp</strong>{' '}
                   hoặc rút thẻ <strong>Vào Tù</strong>. Ra tù bằng cách nộp bảo lãnh{' '}
-                  <strong>$50</strong>, dùng thẻ <strong>Miễn Tù</strong>, hoặc tung{' '}
-                  <strong>ĐÔI</strong> (tối đa 3 lượt; trượt lượt 3 bắt buộc nộp $50).
+                  <strong>$50</strong>, dùng <strong>Thẻ Miễn Tù</strong>, hoặc tung{' '}
+                  <strong>ĐÔI</strong> (tối đa 3 lượt).
+                </li>
+                <li>
+                  <strong>Thẻ Miễn Tù:</strong> rút từ <strong>Cơ Hội / Khí Vận</strong>; khi vào tù
+                  và dùng để ra tù (hoặc tự động dùng ở lượt tù thứ 3 thay vì đóng $50) sẽ{' '}
+                  <strong>trừ 1 Thẻ Miễn Tù</strong> và trả thẻ về bộ bài.
                 </li>
               </ul>
             </div>

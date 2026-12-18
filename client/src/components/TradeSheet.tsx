@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { AlertTriangle, ArrowLeftRight, Check, Inbox, Plus, Send, Tag, X } from 'lucide-react';
 import type { GameAction, GameState, PlayerState } from '@shared/types';
 import { GROUP_COLORS, GROUP_TILES, TILES } from '@shared/boardData.js';
+import { getRingColor } from '@shared/cosmetics.js';
 import { MascotAvatar } from './MascotAvatar';
 import { soundEngine } from '../audio/soundEngine';
 
@@ -103,6 +104,15 @@ export function TradeSheet({
   const target: PlayerState | null = targets.find((t) => t.id === targetId) ?? targets[0] ?? null;
 
   const myTiles = useMemo(() => (me ? getTradableTiles(game, me.id) : []), [game, me]);
+  const myOwnedCount = useMemo(() => {
+    if (!me) return 0;
+    let count = 0;
+    for (let i = 0; i < TILES.length; i++) {
+      if (game.properties[i]?.ownerId === me.id) count += 1;
+    }
+    return count;
+  }, [game.properties, me]);
+  const myBuiltExcludedCount = Math.max(0, myOwnedCount - myTiles.length);
   const targetTiles = useMemo(
     () => (target ? getTradableTiles(game, target.id) : []),
     [game, target]
@@ -179,6 +189,17 @@ export function TradeSheet({
   };
 
   const getPlayer = (id: string) => game.players.find((p) => p.id === id);
+
+  const formatSideSummary = (cash: number, jail: number, tiles: number[]): string => {
+    const parts: string[] = [];
+    if (cash > 0) parts.push(`$${fmt(cash)}`);
+    if (jail > 0) parts.push(`🎟️ ${jail} thẻ`);
+    for (const idx of tiles) {
+      const t = TILES[idx];
+      if (t) parts.push(t.shortName);
+    }
+    return parts.length > 0 ? parts.join(' + ') : 'Không có';
+  };
 
   return (
     <div className="mp-overlay" onClick={onClose} role="dialog" aria-modal="true">
@@ -305,6 +326,13 @@ export function TradeSheet({
                     >
                       +$100
                     </button>
+                    <button
+                      type="button"
+                      className="mp-mini-btn"
+                      onClick={() => setOfferCash((v) => Math.min(me.cash, v + 200))}
+                    >
+                      +$200
+                    </button>
                     {offerCash > 0 && (
                       <button type="button" className="mp-mini-btn" onClick={() => setOfferCash(0)}>
                         0
@@ -324,7 +352,7 @@ export function TradeSheet({
                   <div className="mp-chip-list">
                     {myTiles.length === 0 ? (
                       <span className="mp-rule-row__desc">
-                        Không có ô đất chưa xây nhà để trao đổi (dùng tab Rao bán để bán ô đã có nhà).
+                        Không có ô đất chưa xây nhà để trao đổi.
                       </span>
                     ) : (
                       myTiles.map((idx) => {
@@ -340,12 +368,30 @@ export function TradeSheet({
                               className="mp-gdot"
                               style={{ background: tile.group ? GROUP_COLORS[tile.group] : '#aaa' }}
                             />
-                            {tile.shortName}
+                            <span>{tile.shortName}</span>
+                            {typeof tile.price === 'number' && (
+                              <span className="mp-prop-chip__price mp-num">
+                                ${fmt(tile.price)}
+                              </span>
+                            )}
                           </button>
                         );
                       })
                     )}
                   </div>
+                  {myBuiltExcludedCount > 0 && (
+                    <button
+                      type="button"
+                      className="mp-trade-built-hint"
+                      onClick={() => {
+                        soundEngine.play('click');
+                        setTab('sales');
+                      }}
+                    >
+                      <Tag size={12} strokeWidth={2.7} />
+                      <span>Có {myBuiltExcludedCount} ô đã xây nhà → Sang tab Rao bán</span>
+                    </button>
+                  )}
                 </section>
 
                 {/* Request */}
@@ -385,6 +431,13 @@ export function TradeSheet({
                         onClick={() => setRequestCash((v) => Math.min(target.cash, v + 100))}
                       >
                         +$100
+                      </button>
+                      <button
+                        type="button"
+                        className="mp-mini-btn"
+                        onClick={() => setRequestCash((v) => Math.min(target.cash, v + 200))}
+                      >
+                        +$200
                       </button>
                       {requestCash > 0 && (
                         <button
@@ -429,13 +482,44 @@ export function TradeSheet({
                                   background: tile.group ? GROUP_COLORS[tile.group] : '#aaa',
                                 }}
                               />
-                              {tile.shortName}
+                              <span>{tile.shortName}</span>
+                              {typeof tile.price === 'number' && (
+                                <span className="mp-prop-chip__price mp-num">
+                                  ${fmt(tile.price)}
+                                </span>
+                              )}
                             </button>
                           );
                         })
                       )}
                     </div>
                   </section>
+                )}
+
+                {(hasOffer || hasRequest) && target && (
+                  <div className="mp-trade-preview" role="region" aria-label="Tóm tắt trao đổi">
+                    <div className="mp-trade-preview__title">
+                      <span>Tóm tắt trao đổi</span>
+                      <span>với {target.name}</span>
+                    </div>
+                    <div className="mp-trade-preview__grid">
+                      <div className="mp-trade-preview__side">
+                        <div className="mp-trade-preview__label">Bạn đưa:</div>
+                        <div className="mp-num">
+                          {formatSideSummary(clampedOfferCash, offerJail, offerProps)}
+                        </div>
+                      </div>
+                      <span className="mp-trade-preview__swap" aria-hidden="true">
+                        <ArrowLeftRight size={12} strokeWidth={2.8} />
+                      </span>
+                      <div className="mp-trade-preview__side">
+                        <div className="mp-trade-preview__label">Bạn nhận:</div>
+                        <div className="mp-num">
+                          {formatSideSummary(clampedRequestCash, requestJail, requestProps)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 )}
 
                 <button
@@ -618,6 +702,7 @@ export function TradeSheet({
               ) : (
                 sortedSaleOffers.map((offer) => {
                   const seller = getPlayer(offer.sellerId);
+                  const sellerHex = seller ? getRingColor(seller.avatar.ringColor).hex : '#21bf60';
                   const targetBuyer =
                     offer.buyerId === 'all' ? null : getPlayer(offer.buyerId) ?? null;
                   const tile = TILES[offer.tileIndex];
@@ -691,10 +776,31 @@ export function TradeSheet({
                                 fontSize: 11,
                                 fontWeight: 700,
                                 color: 'var(--mp-muted)',
-                                marginTop: 2,
+                                marginTop: 3,
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                flexWrap: 'wrap',
                               }}
                             >
-                              {getHousesLabel(houses)} • Giá trị gốc: ${fmt(totalValue)}
+                              {houses > 0 && (
+                                <span
+                                  className="mp-houses-mini"
+                                  style={{ '--owner-color': sellerHex } as CSSProperties}
+                                  aria-label={getHousesLabel(houses)}
+                                >
+                                  {houses === 5 ? (
+                                    <span className="mp-h-pip mp-h-pip--hotel" />
+                                  ) : (
+                                    Array.from({ length: houses }).map((_, k) => (
+                                      <span key={k} className="mp-h-pip" />
+                                    ))
+                                  )}
+                                </span>
+                              )}
+                              <span>
+                                {getHousesLabel(houses)} • Giá trị gốc: ${fmt(totalValue)}
+                              </span>
                             </div>
                           </div>
                           <div

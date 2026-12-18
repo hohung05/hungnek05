@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Globe, Tag, X } from 'lucide-react';
 import type { GameState } from '@shared/types';
 import { GROUP_COLORS, TILES } from '@shared/boardData.js';
+import { getRingColor } from '@shared/cosmetics.js';
 import { getPropertyBankSellValue } from '@shared/engine.js';
 import { MascotAvatar } from './MascotAvatar';
 import { soundEngine } from '../audio/soundEngine';
@@ -103,6 +104,8 @@ export function SaleOfferModal({
 
   if (!open) return null;
 
+  const seller = game.players.find((p) => p.id === sellerId) ?? null;
+  const ownerHex = seller ? getRingColor(seller.avatar.ringColor).hex : '#21bf60';
   const tile = selectedTile !== null ? TILES[selectedTile] : null;
   const prop = selectedTile !== null ? game.properties[selectedTile] : null;
   const houses = prop?.houses ?? 0;
@@ -203,7 +206,11 @@ export function SaleOfferModal({
                         />
                         <span>{t.name}</span>
                         {h > 0 && (
-                          <span className="mp-houses-mini" aria-label={getHousesLabel(h)}>
+                          <span
+                            className="mp-houses-mini"
+                            style={{ '--owner-color': ownerHex } as CSSProperties}
+                            aria-label={getHousesLabel(h)}
+                          >
                             {h === 5 ? (
                               <span className="mp-h-pip mp-h-pip--hotel" />
                             ) : (
@@ -244,11 +251,39 @@ export function SaleOfferModal({
                         />
                         <span className="mp-truncate">{tile.name}</span>
                       </div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--mp-muted)' }}>
-                        {getHousesLabel(houses)} • Giá trị gốc + xây:{' '}
-                        <strong className="mp-num" style={{ color: 'var(--mp-ink)' }}>
-                          ${fmt(totalValue)}
-                        </strong>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 700,
+                          color: 'var(--mp-muted)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          flexWrap: 'wrap',
+                          marginTop: 2,
+                        }}
+                      >
+                        {houses > 0 && (
+                          <span
+                            className="mp-houses-mini"
+                            style={{ '--owner-color': ownerHex } as CSSProperties}
+                            aria-label={getHousesLabel(houses)}
+                          >
+                            {houses === 5 ? (
+                              <span className="mp-h-pip mp-h-pip--hotel" />
+                            ) : (
+                              Array.from({ length: houses }).map((_, k) => (
+                                <span key={k} className="mp-h-pip" />
+                              ))
+                            )}
+                          </span>
+                        )}
+                        <span>
+                          {getHousesLabel(houses)} • Giá trị gốc + xây:{' '}
+                          <strong className="mp-num" style={{ color: 'var(--mp-ink)' }}>
+                            ${fmt(totalValue)}
+                          </strong>
+                        </span>
                       </div>
                     </div>
                     <span className="mp-badge mp-badge--host mp-num">

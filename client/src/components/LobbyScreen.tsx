@@ -74,10 +74,9 @@ export function LobbyScreen({
   const isHost = room.hostId === myPlayerId || mode === 'local';
   const players = room.lobbyPlayers;
   const canStart = isHost && players.length >= 2;
-  const freeBuild = room.rules.freeBuild ?? true;
   const turnSeconds = room.rules.turnSeconds ?? 25;
   const isDefaultRules =
-    freeBuild && !room.rules.fastStart && turnSeconds === 25 && room.rules.auctionSeconds === 12;
+    !room.rules.fastStart && turnSeconds === 25 && room.rules.auctionSeconds === 12;
 
   const showLanOption =
     mode === 'socket' && isLocalHostname(window.location.hostname) && lanUrls.length > 0;
@@ -350,27 +349,8 @@ export function LobbyScreen({
 
           {rulesOpen && (
             <div className="mp-rules-body">
-              <div className="mp-rule-row">
-                <div>
-                  <div className="mp-rule-row__title">Xây nhà khi vào ô đất</div>
-                  <div className="mp-rule-row__desc">
-                    Cho phép nâng cấp nhà ngay khi dừng vào ô đất của mình (tắt để dùng luật chỉ xây
-                    khi đủ bộ màu)
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={freeBuild}
-                  className={`mp-switch ${freeBuild ? 'mp-switch--on' : ''}`}
-                  disabled={!isHost}
-                  onClick={() => {
-                    soundEngine.play('click');
-                    onUpdateRules({ freeBuild: !freeBuild });
-                  }}
-                >
-                  <span className="mp-switch__knob" />
-                </button>
+              <div className="mp-rule-summary-chip">
+                🏠 Luật nâng cấp: Qua vòng 1 (GO) &amp; vào đúng ô đất • Không thế chấp
               </div>
 
               <div className="mp-rule-row">

@@ -61,21 +61,22 @@ interface BuildingPool {
   hotelPyramid: THREE.ConeGeometry;
   starOcta: THREE.OctahedronGeometry;
   auraPlane: THREE.PlaneGeometry;
+  auraRingTex: THREE.CanvasTexture;
   matCream: THREE.MeshStandardMaterial;
   matWarmWall: THREE.MeshStandardMaterial;
   matStone: THREE.MeshStandardMaterial;
-  matWood: THREE.MeshStandardMaterial;
-  matBrick: THREE.MeshStandardMaterial;
-  matRoofEmerald: THREE.MeshStandardMaterial;
-  matRoofMint: THREE.MeshStandardMaterial;
-  matRoofJade: THREE.MeshStandardMaterial;
-  matHotelRed: THREE.MeshStandardMaterial;
-  matHotelDeep: THREE.MeshStandardMaterial;
   matGold: THREE.MeshStandardMaterial;
   matGoldStar: THREE.MeshStandardMaterial;
   matWindow: THREE.MeshStandardMaterial;
   matPole: THREE.MeshStandardMaterial;
-  matAura: THREE.MeshBasicMaterial;
+}
+
+interface OwnerBuildingMaterials {
+  roofMain: THREE.MeshStandardMaterial;
+  roofHighlight: THREE.MeshStandardMaterial;
+  roofDeep: THREE.MeshStandardMaterial;
+  hotelFacade: THREE.MeshStandardMaterial;
+  hotelAura: THREE.MeshBasicMaterial;
 }
 
 let pool: BuildingPool | null = null;
@@ -84,7 +85,7 @@ function createGableRoofGeometry(): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
   shape.moveTo(-0.56, 0);
   shape.lineTo(0.56, 0);
-  shape.lineTo(0, 0.42);
+  shape.lineTo(0, 0.44);
   shape.closePath();
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: 1.12,
@@ -104,24 +105,25 @@ function getPool(): BuildingPool {
     unitBox: markShared(new THREE.BoxGeometry(1, 1, 1)),
     unitCyl: markShared(new THREE.CylinderGeometry(1, 1, 1, 10)),
     roofPrism: createGableRoofGeometry(),
-    hotelPyramid: markShared(new THREE.ConeGeometry(0.72, 0.52, 4)),
-    starOcta: markShared(new THREE.OctahedronGeometry(0.085, 0)),
-    auraPlane: markShared(new THREE.PlaneGeometry(0.96, 0.96)),
+    hotelPyramid: markShared(new THREE.ConeGeometry(0.72, 0.54, 4)),
+    starOcta: markShared(new THREE.OctahedronGeometry(0.088, 0)),
+    auraPlane: markShared(new THREE.PlaneGeometry(0.98, 0.98)),
+    auraRingTex: createRingTexture('#ffffff'),
     matCream: markShared(
       new THREE.MeshStandardMaterial({
-        color: 0xfffdf5,
+        color: 0xfff9ee,
         roughness: 0.34,
         metalness: 0.03,
-        emissive: 0xfff8e6,
-        emissiveIntensity: 0.05,
+        emissive: 0xfff5e0,
+        emissiveIntensity: 0.06,
       })
     ),
     matWarmWall: markShared(
       new THREE.MeshStandardMaterial({
-        color: 0xfbf0da,
+        color: 0xfaf0dd,
         roughness: 0.38,
         metalness: 0.03,
-        emissive: 0xf5e2bc,
+        emissive: 0xf5e5c4,
         emissiveIntensity: 0.04,
       })
     ),
@@ -132,81 +134,22 @@ function getPool(): BuildingPool {
         metalness: 0.05,
       })
     ),
-    matWood: markShared(
-      new THREE.MeshStandardMaterial({
-        color: 0x7c4a27,
-        roughness: 0.58,
-        metalness: 0.04,
-      })
-    ),
-    matBrick: markShared(
-      new THREE.MeshStandardMaterial({
-        color: 0xc2543a,
-        roughness: 0.64,
-        metalness: 0.02,
-      })
-    ),
-    matRoofEmerald: markShared(
-      new THREE.MeshStandardMaterial({
-        color: 0x16c762,
-        roughness: 0.24,
-        metalness: 0.1,
-        emissive: 0x0a592b,
-        emissiveIntensity: 0.16,
-      })
-    ),
-    matRoofMint: markShared(
-      new THREE.MeshStandardMaterial({
-        color: 0x24de75,
-        roughness: 0.24,
-        metalness: 0.1,
-        emissive: 0x0e6e38,
-        emissiveIntensity: 0.15,
-      })
-    ),
-    matRoofJade: markShared(
-      new THREE.MeshStandardMaterial({
-        color: 0x10a651,
-        roughness: 0.26,
-        metalness: 0.12,
-        emissive: 0x084a24,
-        emissiveIntensity: 0.15,
-      })
-    ),
-    matHotelRed: markShared(
-      new THREE.MeshStandardMaterial({
-        color: 0xe61c34,
-        roughness: 0.22,
-        metalness: 0.16,
-        emissive: 0x5c0814,
-        emissiveIntensity: 0.2,
-      })
-    ),
-    matHotelDeep: markShared(
-      new THREE.MeshStandardMaterial({
-        color: 0xa81022,
-        roughness: 0.26,
-        metalness: 0.18,
-        emissive: 0x3b040c,
-        emissiveIntensity: 0.16,
-      })
-    ),
     matGold: markShared(
       new THREE.MeshStandardMaterial({
         color: 0xffd659,
-        roughness: 0.2,
-        metalness: 0.8,
-        emissive: 0x855200,
-        emissiveIntensity: 0.24,
+        roughness: 0.18,
+        metalness: 0.82,
+        emissive: 0x8a5400,
+        emissiveIntensity: 0.26,
       })
     ),
     matGoldStar: markShared(
       new THREE.MeshStandardMaterial({
         color: 0xfff5bd,
-        roughness: 0.15,
+        roughness: 0.14,
         metalness: 0.6,
         emissive: 0xffc824,
-        emissiveIntensity: 1.05,
+        emissiveIntensity: 1.1,
       })
     ),
     matWindow: markShared(
@@ -215,28 +158,68 @@ function getPool(): BuildingPool {
         roughness: 0.15,
         metalness: 0.1,
         emissive: 0xffc436,
-        emissiveIntensity: 1.25,
+        emissiveIntensity: 1.28,
       })
     ),
     matPole: markShared(
       new THREE.MeshStandardMaterial({
         color: 0xf4d58d,
-        roughness: 0.3,
-        metalness: 0.75,
-      })
-    ),
-    matAura: markShared(
-      new THREE.MeshBasicMaterial({
-        map: createRingTexture('#ffd166'),
-        color: 0xffe066,
-        transparent: true,
-        opacity: 0.72,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
+        roughness: 0.28,
+        metalness: 0.78,
       })
     ),
   };
   return pool;
+}
+
+function createOwnerMaterials(
+  p: BuildingPool,
+  ownerHex: string
+): OwnerBuildingMaterials {
+  const base = new THREE.Color(ownerHex || '#ffb703');
+  const white = new THREE.Color(0xffffff);
+  const highlight = base.clone().lerp(white, 0.12);
+  const deep = base.clone().multiplyScalar(0.72);
+  const auraCol = base.clone().lerp(white, 0.16);
+
+  return {
+    roofMain: new THREE.MeshStandardMaterial({
+      color: base.clone(),
+      roughness: 0.22,
+      metalness: 0.1,
+      emissive: base.clone().multiplyScalar(0.24),
+      emissiveIntensity: 1,
+    }),
+    roofHighlight: new THREE.MeshStandardMaterial({
+      color: highlight,
+      roughness: 0.22,
+      metalness: 0.1,
+      emissive: base.clone().multiplyScalar(0.22),
+      emissiveIntensity: 1,
+    }),
+    roofDeep: new THREE.MeshStandardMaterial({
+      color: deep,
+      roughness: 0.26,
+      metalness: 0.14,
+      emissive: base.clone().multiplyScalar(0.14),
+      emissiveIntensity: 1,
+    }),
+    hotelFacade: new THREE.MeshStandardMaterial({
+      color: base.clone(),
+      roughness: 0.2,
+      metalness: 0.16,
+      emissive: base.clone().multiplyScalar(0.22),
+      emissiveIntensity: 1,
+    }),
+    hotelAura: new THREE.MeshBasicMaterial({
+      map: p.auraRingTex,
+      color: auraCol,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  };
 }
 
 function addBox(
@@ -267,7 +250,8 @@ function buildCottage(
   d: number,
   wallMat: THREE.Material,
   roofMat: THREE.Material,
-  ownerMat: THREE.Material,
+  eaveMat: THREE.Material,
+  accentMat: THREE.Material,
   options: { stories?: number; withFlag?: boolean; withChimney?: boolean } = {}
 ): THREE.Group {
   const g = new THREE.Group();
@@ -277,79 +261,93 @@ function buildCottage(
   const plinthH = 0.032;
   addBox(g, p.unitBox, p.matStone, w + 0.025, plinthH, d + 0.025, 0, plinthH / 2, 0, true);
 
-  // Main stucco walls
+  // Clean warm cream-ivory walls
   const bodyY = plinthH + h / 2;
   addBox(g, p.unitBox, wallMat, w, h, d, 0, bodyY, 0, true);
 
-  // Crisp owner-colored trim awning band at base + bright white roof fascia trim
-  addBox(g, p.unitBox, ownerMat, w + 0.016, 0.028, d + 0.016, 0, plinthH + 0.02, 0, false);
-  addBox(g, p.unitBox, p.matCream, w + 0.028, 0.022, d + 0.028, 0, plinthH + h - 0.004, 0, false);
+  // Vivid owner-colored base skirting + darker owner-colored gable eaves/fascia trim
+  addBox(g, p.unitBox, accentMat, w + 0.018, 0.028, d + 0.018, 0, plinthH + 0.018, 0, false);
+  addBox(g, p.unitBox, eaveMat, w + 0.044, 0.028, d + 0.044, 0, plinthH + h - 0.002, 0, false);
 
-  // Pitched gable roof
+  // Vivid saturated owner-colored pitched gable roof
+  const roofH = Math.max(0.28, w * 1.02);
   const roof = new THREE.Mesh(p.roofPrism, roofMat);
-  roof.scale.set(w * 1.04, Math.max(0.26, w * 0.98), d * 1.04);
-  roof.position.set(0, plinthH + h, 0);
+  roof.scale.set(w * 1.08, roofH, d * 1.08);
+  roof.position.set(0, plinthH + h + 0.006, 0);
   roof.castShadow = true;
   roof.receiveShadow = true;
   g.add(roof);
 
-  // Little brick chimney
+  // Cute owner-trimmed chimney
   if (options.withChimney !== false) {
     addBox(
       g,
       p.unitBox,
-      p.matBrick,
+      eaveMat,
       w * 0.18,
-      Math.max(0.08, w * 0.28),
+      Math.max(0.085, w * 0.29),
       w * 0.18,
       w * 0.24,
-      plinthH + h + w * 0.22,
+      plinthH + h + w * 0.24,
       -d * 0.18,
       true
     );
   }
 
-  // Front & back glowing windows + wooden door so every board side reads cleanly
+  // Front & back glowing warm amber windows + owner-colored doors & awnings
   for (const side of [-1, 1] as const) {
     const zFace = side * (d / 2 + 0.004);
-    const doorW = w * 0.24;
-    const doorH = Math.min(0.09, h * (stories === 1 ? 0.56 : 0.34));
-    addBox(g, p.unitBox, p.matWood, doorW, doorH, 0.01, 0, plinthH + doorH / 2 + 0.01, zFace, false);
+    const doorW = w * 0.25;
+    const doorH = Math.min(0.092, h * (stories === 1 ? 0.54 : 0.34));
+    addBox(g, p.unitBox, eaveMat, doorW, doorH, 0.012, 0, plinthH + doorH / 2 + 0.012, zFace, false);
+    // Cute owner-colored door awning canopy
+    addBox(
+      g,
+      p.unitBox,
+      accentMat,
+      doorW + 0.048,
+      0.022,
+      0.042,
+      0,
+      plinthH + doorH + 0.02,
+      zFace + side * 0.016,
+      false
+    );
 
     const winW = w * 0.2;
-    const winH = Math.min(0.062, h * (stories === 1 ? 0.32 : 0.2));
+    const winH = Math.min(0.064, h * (stories === 1 ? 0.32 : 0.2));
     for (let s = 0; s < stories; s++) {
       const wy =
         stories === 1
           ? plinthH + h * 0.62
           : plinthH + h * (0.28 + s * (0.5 / Math.max(1, stories - 1)));
-      addBox(g, p.unitBox, p.matWindow, winW, winH, 0.01, -w * 0.28, wy, zFace, false);
-      addBox(g, p.unitBox, p.matWindow, winW, winH, 0.01, w * 0.28, wy, zFace, false);
+      addBox(g, p.unitBox, p.matWindow, winW, winH, 0.01, -w * 0.29, wy, zFace, false);
+      addBox(g, p.unitBox, p.matWindow, winW, winH, 0.01, w * 0.29, wy, zFace, false);
       if (s > 0) {
         addBox(g, p.unitBox, p.matWindow, winW, winH, 0.01, 0, wy, zFace, false);
       }
     }
   }
 
-  // Tiny owner-colored pennant flag on top ridge
+  // Owner-colored pennant flag on top ridge
   if (options.withFlag) {
-    const ridgeY = plinthH + h + Math.max(0.24, w * 0.92) * 0.42;
-    const poleH = 0.14;
+    const ridgeY = plinthH + h + roofH * 0.44;
+    const poleH = 0.145;
     const pole = new THREE.Mesh(p.unitCyl, p.matPole);
-    pole.scale.set(0.009, poleH, 0.009);
+    pole.scale.set(0.01, poleH, 0.01);
     pole.position.set(0, ridgeY + poleH / 2 - 0.01, 0);
     g.add(pole);
-    addBox(g, p.unitBox, ownerMat, 0.095, 0.052, 0.012, 0.048, ridgeY + poleH - 0.032, 0, false);
+    addBox(g, p.unitBox, accentMat, 0.105, 0.056, 0.014, 0.052, ridgeY + poleH - 0.032, 0, false);
   }
 
   return g;
 }
 
-function buildHotel(p: BuildingPool, ownerMat: THREE.Material): THREE.Group {
+function buildHotel(p: BuildingPool, ownerMats: OwnerBuildingMaterials): THREE.Group {
   const g = new THREE.Group();
 
-  // Rotating golden aura ring resting cleanly on the color bar
-  const aura = new THREE.Mesh(p.auraPlane, p.matAura);
+  // Rotating glowing owner-colored base aura ring
+  const aura = new THREE.Mesh(p.auraPlane, ownerMats.hotelAura);
   aura.rotation.x = -Math.PI / 2;
   aura.position.y = 0.014;
   aura.userData.spinAura = true;
@@ -357,7 +355,7 @@ function buildHotel(p: BuildingPool, ownerMat: THREE.Material): THREE.Group {
   aura.renderOrder = 3;
   g.add(aura);
 
-  // Inner spinning diamond accent ring
+  // Inner spinning golden diamond accent ring
   const auraInner = new THREE.Mesh(p.unitBox, p.matGold);
   auraInner.scale.set(0.46, 0.012, 0.46);
   auraInner.rotation.y = Math.PI / 4;
@@ -366,72 +364,80 @@ function buildHotel(p: BuildingPool, ownerMat: THREE.Material): THREE.Group {
   g.add(auraInner);
 
   // Stepped marble + owner-colored luxury plinth
-  addBox(g, p.unitBox, p.matCream, 0.78, 0.05, 0.36, 0, 0.025, 0, true);
-  addBox(g, p.unitBox, ownerMat, 0.74, 0.028, 0.34, 0, 0.064, 0, true);
+  addBox(g, p.unitBox, p.matCream, 0.78, 0.048, 0.36, 0, 0.024, 0, true);
+  addBox(g, p.unitBox, ownerMats.roofDeep, 0.74, 0.03, 0.34, 0, 0.063, 0, true);
 
-  // Wide crimson lower wings
-  addBox(g, p.unitBox, p.matHotelRed, 0.72, 0.28, 0.31, 0, 0.215, 0, true);
-  addBox(g, p.unitBox, p.matGold, 0.745, 0.028, 0.335, 0, 0.365, 0, true);
+  // Wide owner-colored lower wings with gleaming metallic gold balconies/cornices
+  addBox(g, p.unitBox, ownerMats.hotelFacade, 0.72, 0.28, 0.31, 0, 0.215, 0, true);
+  addBox(g, p.unitBox, p.matGold, 0.755, 0.03, 0.345, 0, 0.365, 0, true);
 
-  // Side parapet trims
-  addBox(g, p.unitBox, p.matHotelDeep, 0.7, 0.032, 0.28, 0, 0.39, 0, true);
+  // Darker owner-colored parapet trims
+  addBox(g, p.unitBox, ownerMats.roofDeep, 0.7, 0.034, 0.28, 0, 0.392, 0, true);
 
-  // Tall central luxury tower
-  addBox(g, p.unitBox, p.matHotelRed, 0.4, 0.28, 0.28, 0, 0.535, 0, true);
-  addBox(g, p.unitBox, p.matGold, 0.43, 0.028, 0.31, 0, 0.685, 0, true);
+  // Tall central owner-colored luxury tower
+  addBox(g, p.unitBox, ownerMats.hotelFacade, 0.4, 0.29, 0.28, 0, 0.54, 0, true);
+  addBox(g, p.unitBox, p.matGold, 0.44, 0.032, 0.32, 0, 0.695, 0, true);
 
-  // Four gleaming golden corner pilasters on central tower
-  for (const sx of [-0.195, 0.195] as const) {
-    for (const sz of [-0.135, 0.135] as const) {
-      addBox(g, p.unitBox, p.matGold, 0.028, 0.28, 0.028, sx, 0.535, sz, false);
+  // Four gleaming metallic golden corner columns/pilasters on central tower
+  for (const sx of [-0.198, 0.198] as const) {
+    for (const sz of [-0.138, 0.138] as const) {
+      addBox(g, p.unitBox, p.matGold, 0.032, 0.29, 0.032, sx, 0.54, sz, false);
     }
   }
 
-  // Glowing golden window grids (front & back so both near & far sides shine)
+  // Front & back glowing golden window grids + owner-colored entrance canopy with gold columns & trim
   for (const side of [-1, 1] as const) {
     const zWing = side * 0.159;
-    // Lower wing windows (2 rows × 6 cols)
+    // Lower wing windows
     for (const rowY of [0.16, 0.27] as const) {
       for (const colX of [-0.28, -0.17, 0.17, 0.28] as const) {
         addBox(g, p.unitBox, p.matWindow, 0.062, 0.058, 0.01, colX, rowY, zWing, false);
       }
     }
-    // Grand entrance awning & glowing lobby arch
+    // Grand entrance lobby arch, twin golden columns & owner-colored canopy trimmed in gold
     addBox(g, p.unitBox, p.matWindow, 0.14, 0.11, 0.012, 0, 0.135, zWing + side * 0.002, false);
-    addBox(g, p.unitBox, p.matGold, 0.19, 0.024, 0.055, 0, 0.2, zWing + side * 0.022, false);
-    addBox(g, p.unitBox, p.matWindow, 0.12, 0.06, 0.01, 0, 0.28, zWing, false);
+    addBox(g, p.unitBox, p.matGold, 0.022, 0.12, 0.022, -0.085, 0.135, zWing + side * 0.038, false);
+    addBox(g, p.unitBox, p.matGold, 0.022, 0.12, 0.022, 0.085, 0.135, zWing + side * 0.038, false);
+    addBox(g, p.unitBox, ownerMats.roofDeep, 0.21, 0.026, 0.072, 0, 0.205, zWing + side * 0.028, false);
+    addBox(g, p.unitBox, p.matGold, 0.22, 0.014, 0.078, 0, 0.222, zWing + side * 0.028, false);
+    addBox(g, p.unitBox, p.matWindow, 0.12, 0.06, 0.01, 0, 0.285, zWing, false);
 
-    // Upper tower windows (2 rows × 3 cols)
+    // Metallic gold mid-wing balcony ledges
+    addBox(g, p.unitBox, p.matGold, 0.21, 0.018, 0.032, -0.225, 0.225, zWing + side * 0.014, false);
+    addBox(g, p.unitBox, p.matGold, 0.21, 0.018, 0.032, 0.225, 0.225, zWing + side * 0.014, false);
+
+    // Upper tower windows & gold balcony ledge
     const zTower = side * 0.144;
-    for (const rowY of [0.48, 0.59] as const) {
+    addBox(g, p.unitBox, p.matGold, 0.34, 0.018, 0.032, 0, 0.54, zTower + side * 0.014, false);
+    for (const rowY of [0.48, 0.6] as const) {
       for (const colX of [-0.11, 0, 0.11] as const) {
         addBox(g, p.unitBox, p.matWindow, 0.058, 0.06, 0.01, colX, rowY, zTower, false);
       }
     }
   }
 
-  // Stepped mansard/pyramid royal roof
-  const roof = new THREE.Mesh(p.hotelPyramid, p.matHotelDeep);
+  // Stepped mansard/pyramid owner-colored royal roof crown
+  const roof = new THREE.Mesh(p.hotelPyramid, ownerMats.roofDeep);
   roof.rotation.y = Math.PI / 4;
-  roof.scale.set(0.42, 0.34, 0.31);
-  roof.position.y = 0.785;
+  roof.scale.set(0.44, 0.36, 0.32);
+  roof.position.y = 0.8;
   roof.castShadow = true;
   g.add(roof);
 
-  // Golden crown cap & radiant star spire
+  // Gleaming golden crown cap & spinning golden star spire
   const cap = new THREE.Mesh(p.unitCyl, p.matGold);
-  cap.scale.set(0.055, 0.036, 0.055);
-  cap.position.y = 0.875;
+  cap.scale.set(0.058, 0.038, 0.058);
+  cap.position.y = 0.895;
   g.add(cap);
 
   const spire = new THREE.Mesh(p.unitCyl, p.matGold);
-  spire.scale.set(0.014, 0.11, 0.014);
-  spire.position.y = 0.94;
+  spire.scale.set(0.015, 0.115, 0.015);
+  spire.position.y = 0.96;
   g.add(spire);
 
   const star = new THREE.Mesh(p.starOcta, p.matGoldStar);
-  star.position.y = 1.04;
-  star.scale.set(0.95, 1.38, 0.95);
+  star.position.y = 1.06;
+  star.scale.set(0.98, 1.42, 0.98);
   star.userData.spinAura = true;
   g.add(star);
 
@@ -439,7 +445,7 @@ function buildHotel(p: BuildingPool, ownerMat: THREE.Material): THREE.Group {
 }
 
 /**
- * Builds a stylized 3D house cluster (1–4) or luxury hotel (5) centered at (0,0,0).
+ * Builds a stylized owner-colored 3D house cluster (1–4) or luxury hotel (5) centered at (0,0,0).
  */
 export function createBuildingGroup(
   level: BuildingLevel,
@@ -448,68 +454,133 @@ export function createBuildingGroup(
   const p = getPool();
   const root = new THREE.Group();
   root.userData.buildingLevel = level;
+  root.userData.ownerHex = ownerHex || '#ffb703';
 
-  const ownerMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(ownerHex || '#ffb703'),
-    roughness: 0.3,
-    metalness: 0.18,
-    emissive: new THREE.Color(ownerHex || '#ffb703'),
-    emissiveIntensity: 0.16,
-  });
+  const ownerMats = createOwnerMaterials(p, ownerHex || '#ffb703');
 
   if (level === 1) {
-    const c = buildCottage(p, 0.34, 0.24, 0.29, p.matCream, p.matRoofEmerald, ownerMat, {
-      stories: 1,
-      withFlag: true,
-    });
+    const c = buildCottage(
+      p,
+      0.35,
+      0.24,
+      0.29,
+      p.matCream,
+      ownerMats.roofMain,
+      ownerMats.roofDeep,
+      ownerMats.roofMain,
+      {
+        stories: 1,
+        withFlag: true,
+      }
+    );
     root.add(c);
   } else if (level === 2) {
-    const c1 = buildCottage(p, 0.28, 0.23, 0.26, p.matCream, p.matRoofEmerald, ownerMat, {
-      stories: 1,
-      withFlag: true,
-    });
+    const c1 = buildCottage(
+      p,
+      0.285,
+      0.23,
+      0.26,
+      p.matCream,
+      ownerMats.roofMain,
+      ownerMats.roofDeep,
+      ownerMats.roofMain,
+      {
+        stories: 1,
+        withFlag: true,
+      }
+    );
     c1.position.x = -0.2;
-    const c2 = buildCottage(p, 0.28, 0.27, 0.26, p.matWarmWall, p.matRoofMint, ownerMat, {
-      stories: 1,
-      withFlag: false,
-    });
+    const c2 = buildCottage(
+      p,
+      0.285,
+      0.27,
+      0.26,
+      p.matWarmWall,
+      ownerMats.roofHighlight,
+      ownerMats.roofDeep,
+      ownerMats.roofMain,
+      {
+        stories: 1,
+        withFlag: false,
+      }
+    );
     c2.position.x = 0.2;
     root.add(c1, c2);
   } else if (level === 3) {
-    const c1 = buildCottage(p, 0.235, 0.23, 0.25, p.matCream, p.matRoofJade, ownerMat, {
-      stories: 1,
-      withChimney: false,
-    });
+    const c1 = buildCottage(
+      p,
+      0.238,
+      0.23,
+      0.25,
+      p.matCream,
+      ownerMats.roofHighlight,
+      ownerMats.roofDeep,
+      ownerMats.roofMain,
+      {
+        stories: 1,
+        withChimney: false,
+      }
+    );
     c1.position.x = -0.28;
-    const c2 = buildCottage(p, 0.27, 0.34, 0.28, p.matCream, p.matRoofEmerald, ownerMat, {
-      stories: 2,
-      withFlag: true,
-    });
+    const c2 = buildCottage(
+      p,
+      0.272,
+      0.34,
+      0.28,
+      p.matCream,
+      ownerMats.roofMain,
+      ownerMats.roofDeep,
+      ownerMats.roofMain,
+      {
+        stories: 2,
+        withFlag: true,
+      }
+    );
     c2.position.x = 0;
-    const c3 = buildCottage(p, 0.235, 0.25, 0.25, p.matWarmWall, p.matRoofMint, ownerMat, {
-      stories: 1,
-      withChimney: false,
-    });
+    const c3 = buildCottage(
+      p,
+      0.238,
+      0.25,
+      0.25,
+      p.matWarmWall,
+      ownerMats.roofHighlight,
+      ownerMats.roofDeep,
+      ownerMats.roofMain,
+      {
+        stories: 1,
+        withChimney: false,
+      }
+    );
     c3.position.x = 0.28;
     root.add(c1, c2, c3);
   } else if (level === 4) {
     const specs = [
-      { x: -0.33, h: 0.26, stories: 1, roof: p.matRoofJade, wall: p.matWarmWall, flag: false },
-      { x: -0.11, h: 0.37, stories: 2, roof: p.matRoofEmerald, wall: p.matCream, flag: true },
-      { x: 0.11, h: 0.33, stories: 2, roof: p.matRoofMint, wall: p.matCream, flag: false },
-      { x: 0.33, h: 0.24, stories: 1, roof: p.matRoofJade, wall: p.matWarmWall, flag: false },
+      { x: -0.33, h: 0.26, stories: 1, roof: ownerMats.roofHighlight, wall: p.matWarmWall, flag: false },
+      { x: -0.11, h: 0.37, stories: 2, roof: ownerMats.roofMain, wall: p.matCream, flag: true },
+      { x: 0.11, h: 0.33, stories: 2, roof: ownerMats.roofHighlight, wall: p.matCream, flag: false },
+      { x: 0.33, h: 0.24, stories: 1, roof: ownerMats.roofMain, wall: p.matWarmWall, flag: false },
     ] as const;
     for (const s of specs) {
-      const c = buildCottage(p, 0.205, s.h, 0.26, s.wall, s.roof, ownerMat, {
-        stories: s.stories,
-        withFlag: s.flag,
-        withChimney: s.stories === 2,
-      });
+      const c = buildCottage(
+        p,
+        0.208,
+        s.h,
+        0.26,
+        s.wall,
+        s.roof,
+        ownerMats.roofDeep,
+        ownerMats.roofMain,
+        {
+          stories: s.stories,
+          withFlag: s.flag,
+          withChimney: s.stories === 2,
+        }
+      );
       c.position.x = s.x;
       root.add(c);
     }
   } else {
-    const hotel = buildHotel(p, ownerMat);
+    const hotel = buildHotel(p, ownerMats);
     hotel.scale.setScalar(1.06);
     root.add(hotel);
   }

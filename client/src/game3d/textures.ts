@@ -1,6 +1,44 @@
 import * as THREE from 'three';
 import { GROUP_COLORS } from '@shared/boardData.js';
 import type { TileDef } from '@shared/types';
+import { COLOR_BAR_DEPTH, TILE_D } from './constants';
+
+const BOARD_BAR_LABELS: Record<number, string> = {
+  1: 'MEDIT',
+  3: 'BALTIC',
+  4: 'THUẾ',
+  5: 'READ RR',
+  6: 'ORIENT',
+  8: 'VERM',
+  9: 'CONN',
+  11: 'ST.CH',
+  12: 'ELECTR',
+  13: 'STATES',
+  14: 'VIRG',
+  15: 'PENN RR',
+  16: 'ST.JAM',
+  18: 'TENN',
+  19: 'NY',
+  21: 'KENT',
+  23: 'IND',
+  24: 'ILLIN',
+  25: 'B&O RR',
+  26: 'ATLAN',
+  27: 'VENTN',
+  28: 'WATER',
+  29: 'MARV',
+  31: 'PACIF',
+  32: 'N.CAR',
+  34: 'PENN',
+  35: 'SHORT',
+  37: 'PARK',
+  38: 'XA XỈ',
+  39: 'BOARDW',
+};
+
+function getBoardBarLabel(tile: TileDef): string {
+  return BOARD_BAR_LABELS[tile.index] ?? tile.shortName.toUpperCase();
+}
 
 export interface TileTextureOptions {
   /** Place the inward color bar at the bottom of the canvas (sides 11..29) so text stays upright. */
@@ -291,35 +329,37 @@ function drawPricePill(
   label: string,
   cx: number,
   cy: number,
-  bgTop = '#FFF2A8',
-  bgBot = '#F5B526',
-  border = '#2A1A12',
-  textColor = '#2A1A12',
+  bgTop = '#2A1B2E',
+  bgBot = '#120A15',
+  border = '#0E0710',
+  textColor = '#FFF7D1',
   opts: {
     w?: number;
     h?: number;
     fontSize?: number;
     minFontSize?: number;
     borderWidth?: number;
+    innerRim?: string;
+    glossAlpha?: number;
     textStroke?: string;
     textStrokeWidth?: number;
   } = {}
 ): void {
-  const w = opts.w ?? 432;
-  const h = opts.h ?? 206;
-  const rad = Math.min(h / 2, 56);
+  const w = opts.w ?? 454;
+  const h = opts.h ?? 248;
+  const rad = Math.min(h / 2, 62);
   const x = cx - w / 2;
   const y = cy - h / 2;
-  const borderWidth = opts.borderWidth ?? 11;
+  const borderWidth = opts.borderWidth ?? 12;
 
   ctx.save();
-  ctx.shadowColor = 'rgba(42, 26, 18, 0.34)';
+  ctx.shadowColor = 'rgba(18, 10, 20, 0.36)';
   ctx.shadowBlur = 16;
   ctx.shadowOffsetY = 8;
 
   const grad = ctx.createLinearGradient(0, y, 0, y + h);
   grad.addColorStop(0, bgTop);
-  grad.addColorStop(0.54, mixHex(bgTop, bgBot, 0.42));
+  grad.addColorStop(0.52, '#1D1220');
   grad.addColorStop(1, bgBot);
   roundRectPath(ctx, x, y, w, h, rad);
   ctx.fillStyle = grad;
@@ -327,18 +367,21 @@ function drawPricePill(
   ctx.restore();
 
   ctx.save();
-  // Glossy upper highlight reflection
-  roundRectPath(ctx, x + 10, y + 10, w - 20, h * 0.42, rad * 0.72);
-  ctx.fillStyle = 'rgba(255,255,255,0.48)';
-  ctx.fill();
+  // Subtle upper gloss reflection (kept low so dark-espresso pill stays > 14:1 contrast!)
+  const glossAlpha = opts.glossAlpha ?? 0.11;
+  if (glossAlpha > 0) {
+    roundRectPath(ctx, x + 12, y + 10, w - 24, h * 0.36, rad * 0.68);
+    ctx.fillStyle = `rgba(255,255,255,${glossAlpha})`;
+    ctx.fill();
+  }
 
-  // Crisp inner ivory highlight rim
-  roundRectPath(ctx, x + 6, y + 6, w - 12, h - 12, Math.max(8, rad - 5));
-  ctx.lineWidth = 4.5;
-  ctx.strokeStyle = 'rgba(255,253,242,0.82)';
+  // Crisp metallic gold inner highlight rim
+  roundRectPath(ctx, x + 8, y + 8, w - 16, h - 16, Math.max(8, rad - 6));
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = opts.innerRim ?? '#F5C443';
   ctx.stroke();
 
-  // Bold dark outer contour
+  // Bold outer contour
   roundRectPath(ctx, x, y, w, h, rad);
   ctx.lineWidth = borderWidth;
   ctx.strokeStyle = border;
@@ -348,15 +391,15 @@ function drawPricePill(
     ctx,
     label,
     cx,
-    cy + 4,
-    w - 38,
-    opts.fontSize ?? 132,
-    opts.minFontSize ?? 88,
+    cy + 5,
+    w - 34,
+    opts.fontSize ?? 148,
+    opts.minFontSize ?? 104,
     FONT_DISPLAY,
     '900',
     textColor,
-    opts.textStroke ?? 'rgba(255,252,235,0.88)',
-    opts.textStrokeWidth ?? 10
+    opts.textStroke ?? '#0D0610',
+    opts.textStrokeWidth ?? 12
   );
   ctx.restore();
 }
@@ -372,50 +415,52 @@ function drawPropertyColorBar(
   drawSeparator = true
 ): void {
   const bandGrad = ctx.createLinearGradient(0, by, 0, by + barH);
-  bandGrad.addColorStop(0, mixHex(groupHex, '#FFFFFF', 0.22));
-  bandGrad.addColorStop(0.5, groupHex);
-  bandGrad.addColorStop(1, mixHex(groupHex, '#000000', 0.18));
+  bandGrad.addColorStop(0, mixHex(groupHex, '#FFFFFF', 0.12));
+  bandGrad.addColorStop(0.45, groupHex);
+  bandGrad.addColorStop(1, mixHex(groupHex, '#000000', 0.2));
   ctx.fillStyle = bandGrad;
   ctx.fillRect(0, by, w, barH);
 
-  // Glossy specular top highlight strip
-  ctx.fillStyle = 'rgba(255,255,255,0.3)';
-  roundRectPath(ctx, 14, by + 12, w - 28, Math.max(24, barH * 0.22), 16);
+  // Clean subtle top highlight strip
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  roundRectPath(ctx, 14, by + 10, w - 28, Math.max(18, barH * 0.16), 14);
   ctx.fill();
 
   // Subtle dark inner vignette at bottom of bar for jewel depth
-  ctx.fillStyle = 'rgba(20, 10, 5, 0.14)';
-  ctx.fillRect(0, by + barH - 18, w, 18);
+  ctx.fillStyle = 'rgba(20, 10, 5, 0.16)';
+  ctx.fillRect(0, by + barH - 16, w, 16);
 
   if (drawSeparator) {
     const sepY = inwardAtBottom ? by : by + barH;
-    ctx.fillStyle = '#2A1A12';
-    ctx.fillRect(0, sepY - 7, w, 14);
-    ctx.fillStyle = '#E5B44B';
+    ctx.fillStyle = '#1A0F08';
+    ctx.fillRect(0, sepY - 8, w, 16);
+    ctx.fillStyle = '#F2C14E';
     ctx.fillRect(0, sepY - 4, w, 8);
   }
 
-  // Ultra-legible high-contrast bold street name printed directly inside the Hasbro color bar
+  // Ultra-legible high-contrast bold street short-label printed directly on the raised bar
   const lightBar = isLightHex(groupHex);
-  const fill = lightBar ? '#231208' : '#FFFFFF';
-  const stroke = lightBar ? 'rgba(255, 253, 245, 0.96)' : '#2A1A12';
+  const fill = lightBar ? '#1A0F08' : '#FFFFFF';
+  const stroke = lightBar ? '#FFFFFF' : '#1A0F08';
+  const baseFontSize = barH >= 220 ? 116 : 94;
+  const minFontSize = barH >= 220 ? 74 : 58;
   ctx.save();
-  ctx.shadowColor = lightBar ? 'rgba(255,255,255,0.35)' : 'rgba(20, 10, 5, 0.55)';
-  ctx.shadowBlur = 10;
+  ctx.shadowColor = lightBar ? 'rgba(255,255,255,0.4)' : 'rgba(15, 8, 4, 0.55)';
+  ctx.shadowBlur = 8;
   ctx.shadowOffsetY = 4;
   drawFittedText(
     ctx,
     shortName.toUpperCase(),
     w / 2,
-    by + barH / 2 + 3,
-    w - 34,
-    84,
-    52,
+    by + barH / 2 + 4,
+    w - 28,
+    baseFontSize,
+    minFontSize,
     FONT_DISPLAY,
     '900',
     fill,
     stroke,
-    15
+    18
   );
   ctx.restore();
 }
@@ -857,71 +902,34 @@ function drawSideTile(
   tile: TileDef,
   inwardAtBottom: boolean
 ): void {
-  const barH = Math.round(h * 0.3125); // 240px on 512×768 (matches COLOR_BAR_DEPTH=0.48)
+  const barH = Math.round(h * (COLOR_BAR_DEPTH / TILE_D)); // ~259px on 512×768 (matches COLOR_BAR_DEPTH=0.52)
   const groupHex = tile.group ? GROUP_COLORS[tile.group] : undefined;
+  const barLabel = getBoardBarLabel(tile);
 
-  // Bright, clean high-contrast ceramic tile background
-  let topCol = '#FFFDF9';
-  let botCol = '#F5E9D3';
-  if (tile.type === 'property' && groupHex) {
-    topCol = mixHex('#FFFDF9', groupHex, 0.035);
-    botCol = mixHex('#F6EBD6', groupHex, 0.085);
-  } else if (tile.type === 'chance') {
-    topCol = '#FFF6E3';
-    botCol = '#FCD394';
+  // Pure crisp white tile face for maximum contrast at phone overview (zero dull beige washout)
+  if (tile.type === 'chance') {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#FFFFFF');
+    bg.addColorStop(1, '#FFF3DF');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
   } else if (tile.type === 'community') {
-    topCol = '#EFF8FF';
-    botCol = '#BEE3FF';
-  } else if (tile.type === 'railroad') {
-    topCol = '#F8FAFF';
-    botCol = '#DEE5F5';
-  } else if (tile.type === 'utility') {
-    topCol = tile.index === 12 ? '#FFFCEB' : '#ECFCFF';
-    botCol = tile.index === 12 ? '#FDE6A8' : '#BCEEFA';
-  } else if (tile.type === 'tax') {
-    topCol = tile.index === 38 ? '#FCF2FF' : '#FFF2EF';
-    botCol = tile.index === 38 ? '#EBCEF9' : '#FAD0C7';
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#FFFFFF');
+    bg.addColorStop(1, '#E8F4FF');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+  } else {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
   }
-
-  const bg = ctx.createLinearGradient(0, 0, 0, h);
-  bg.addColorStop(0, topCol);
-  bg.addColorStop(1, botCol);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle diagonal ceramic sheen
-  const sheen = ctx.createLinearGradient(0, 0, w, h * 0.65);
-  sheen.addColorStop(0, 'rgba(255,255,255,0.44)');
-  sheen.addColorStop(0.5, 'rgba(255,255,255,0.0)');
-  sheen.addColorStop(1, 'rgba(120, 82, 36, 0.05)');
-  ctx.fillStyle = sheen;
-  ctx.fillRect(0, 0, w, h);
 
   if (tile.type === 'property' && groupHex) {
     const by = inwardAtBottom ? h - barH : 0;
-    drawPropertyColorBar(ctx, w, barH, by, groupHex, tile.shortName, inwardAtBottom, true);
+    drawPropertyColorBar(ctx, w, barH, by, groupHex, barLabel, inwardAtBottom, true);
 
-    // Unobstructed bright ivory body window (clear of both 240px color bar and 80px outer owner strip)
-    const bodyCenterY = inwardAtBottom ? 304 : 464;
-
-    // Very soft decorative diamond watermark behind the giant price pill
-    ctx.save();
-    ctx.translate(w / 2, bodyCenterY);
-    ctx.rotate(Math.PI / 4);
-    ctx.fillStyle = mixHex('#FFFFFF', groupHex, 0.22);
-    ctx.globalAlpha = 0.22;
-    ctx.fillRect(-108, -108, 216, 216);
-    ctx.restore();
-
-    // Subtle colored hairline inner card border around the ivory price zone
-    const cardTop = inwardAtBottom ? 96 : barH + 26;
-    const cardH = 416;
-    roundRectPath(ctx, 26, cardTop, w - 52, cardH, 32);
-    ctx.fillStyle = 'rgba(255, 253, 248, 0.56)';
-    ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = mixHex('#D8C4A0', groupHex, 0.35);
-    ctx.stroke();
+    // Pure white unobstructed price zone clear of both 259px color bar & 80px outer owner strip
+    const bodyCenterY = inwardAtBottom ? 290 : 478;
 
     if (typeof tile.price === 'number') {
       drawPricePill(
@@ -929,32 +937,34 @@ function drawSideTile(
         `$${tile.price.toLocaleString('en-US')}`,
         w / 2,
         bodyCenterY,
-        '#FFF5B8',
-        '#F5B427',
-        '#2A1A12',
-        '#2A1A12',
+        '#291A2E',
+        '#140C18',
+        '#0C0610',
+        '#FFF7D1',
         {
-          w: 444,
-          h: 224,
-          fontSize: 136,
-          minFontSize: 98,
+          w: 458,
+          h: 252,
+          fontSize: 150,
+          minFontSize: 112,
           borderWidth: 12,
-          textStroke: 'rgba(255, 252, 238, 0.92)',
-          textStrokeWidth: 11,
+          innerRim: '#F5C443',
+          glossAlpha: 0.1,
+          textStroke: '#0B050F',
+          textStrokeWidth: 12,
         }
       );
     }
   } else if (tile.type === 'railroad') {
-    const hdrH = 154;
+    const hdrH = 166;
     const by = inwardAtBottom ? h - hdrH : 0;
-    drawPropertyColorBar(ctx, w, hdrH, by, '#3B4261', tile.shortName, inwardAtBottom, true);
+    drawPropertyColorBar(ctx, w, hdrH, by, '#252D48', barLabel, inwardAtBottom, true);
 
-    const iconY = inwardAtBottom ? 448 : 318;
-    const priceY = inwardAtBottom ? 226 : 548;
+    const iconY = inwardAtBottom ? 454 : 314;
+    const priceY = inwardAtBottom ? 214 : 554;
 
     ctx.save();
     ctx.translate(w / 2, iconY);
-    ctx.scale(1.92, 1.92);
+    ctx.scale(2.04, 2.04);
     drawTrainIcon(ctx, 0, 0);
     ctx.restore();
 
@@ -963,39 +973,43 @@ function drawSideTile(
       `$${tile.price ?? 200}`,
       w / 2,
       priceY,
-      '#FFF4B0',
-      '#F2AF22',
-      '#2A1A12',
-      '#2A1A12',
+      '#291A2E',
+      '#140C18',
+      '#0C0610',
+      '#FFF7D1',
       {
-        w: 424,
-        h: 178,
-        fontSize: 118,
-        minFontSize: 88,
+        w: 448,
+        h: 196,
+        fontSize: 142,
+        minFontSize: 104,
         borderWidth: 11,
+        innerRim: '#F5C443',
+        glossAlpha: 0.1,
+        textStroke: '#0B050F',
+        textStrokeWidth: 11,
       }
     );
   } else if (tile.type === 'utility') {
     const isElectric = tile.index === 12;
-    const hdrH = 154;
+    const hdrH = 166;
     const by = inwardAtBottom ? h - hdrH : 0;
     drawPropertyColorBar(
       ctx,
       w,
       hdrH,
       by,
-      isElectric ? '#F59F00' : '#0EA5E9',
-      tile.shortName,
+      isElectric ? '#F59F00' : '#0284C7',
+      barLabel,
       inwardAtBottom,
       true
     );
 
-    const iconY = inwardAtBottom ? 448 : 318;
-    const priceY = inwardAtBottom ? 226 : 548;
+    const iconY = inwardAtBottom ? 454 : 314;
+    const priceY = inwardAtBottom ? 214 : 554;
 
     ctx.save();
     ctx.translate(w / 2, iconY);
-    ctx.scale(1.92, 1.92);
+    ctx.scale(2.04, 2.04);
     if (isElectric) drawBulbIcon(ctx, 0, 0);
     else drawWaterIcon(ctx, 0, 0);
     ctx.restore();
@@ -1005,81 +1019,87 @@ function drawSideTile(
       `$${tile.price ?? 150}`,
       w / 2,
       priceY,
-      '#FFF4B0',
-      '#F2AF22',
-      '#2A1A12',
-      '#2A1A12',
+      '#291A2E',
+      '#140C18',
+      '#0C0610',
+      '#FFF7D1',
       {
-        w: 424,
-        h: 178,
-        fontSize: 118,
-        minFontSize: 88,
+        w: 448,
+        h: 196,
+        fontSize: 142,
+        minFontSize: 104,
         borderWidth: 11,
+        innerRim: isElectric ? '#FFD43B' : '#38BDF8',
+        glossAlpha: 0.1,
+        textStroke: '#0B050F',
+        textStrokeWidth: 11,
       }
     );
   } else if (tile.type === 'chance') {
     // Rich orange header pill
-    roundRectPath(ctx, 34, 42, w - 68, 122, 34);
-    const hg = ctx.createLinearGradient(0, 42, 0, 164);
+    roundRectPath(ctx, 30, 36, w - 60, 130, 34);
+    const hg = ctx.createLinearGradient(0, 36, 0, 166);
     hg.addColorStop(0, '#FF8C2E');
     hg.addColorStop(1, '#D94312');
     ctx.fillStyle = hg;
     ctx.fill();
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = '#5E1807';
+    ctx.lineWidth = 9;
+    ctx.strokeStyle = '#4A1004';
     ctx.stroke();
 
     drawFittedText(
       ctx,
       'CƠ HỘI',
       w / 2,
-      106,
-      w - 96,
-      78,
-      54,
+      104,
+      w - 86,
+      86,
+      58,
       FONT_DISPLAY,
       '900',
       '#FFFFFF',
-      '#4A1004',
-      12
+      '#3A0B02',
+      14
     );
 
     ctx.save();
-    ctx.translate(w / 2, 412);
-    ctx.scale(2.35, 2.35);
+    ctx.translate(w / 2, 408);
+    ctx.scale(2.5, 2.5);
     drawQuestionIcon(ctx, 0, 0);
     ctx.restore();
 
-    drawFourPointStar(ctx, 96, 286, 30, 10, '#FFE066');
-    drawFourPointStar(ctx, 414, 510, 26, 9, '#FF922B');
+    drawFourPointStar(ctx, 90, 280, 30, 10, '#FFB703');
+    drawFourPointStar(ctx, 418, 506, 26, 9, '#FF7A2F');
 
     drawPricePill(
       ctx,
       'CHANCE',
       w / 2,
       650,
-      '#FFE596',
-      '#FF9F2E',
-      '#5E1807',
-      '#4A1004',
+      '#291A2E',
+      '#140C18',
+      '#0C0610',
+      '#FFE484',
       {
-        w: 384,
-        h: 114,
-        fontSize: 64,
-        minFontSize: 48,
+        w: 410,
+        h: 126,
+        fontSize: 74,
+        minFontSize: 54,
         borderWidth: 9,
-        textStroke: 'rgba(255,255,255,0.85)',
-        textStrokeWidth: 7,
+        innerRim: '#FF922B',
+        glossAlpha: 0.1,
+        textStroke: '#0B050F',
+        textStrokeWidth: 8,
       }
     );
   } else if (tile.type === 'community') {
-    roundRectPath(ctx, 34, 42, w - 68, 122, 34);
-    const hg = ctx.createLinearGradient(0, 42, 0, 164);
+    roundRectPath(ctx, 30, 36, w - 60, 130, 34);
+    const hg = ctx.createLinearGradient(0, 36, 0, 166);
     hg.addColorStop(0, '#3B82F6');
     hg.addColorStop(1, '#1D4ED8');
     ctx.fillStyle = hg;
     ctx.fill();
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 9;
     ctx.strokeStyle = '#0F255E';
     ctx.stroke();
 
@@ -1087,48 +1107,50 @@ function drawSideTile(
       ctx,
       'KHÍ VẬN',
       w / 2,
-      106,
-      w - 96,
-      76,
-      52,
+      104,
+      w - 86,
+      84,
+      56,
       FONT_DISPLAY,
       '900',
       '#FFFFFF',
       '#0A1A45',
-      12
+      14
     );
 
     ctx.save();
-    ctx.translate(w / 2, 410);
-    ctx.scale(2.2, 2.2);
+    ctx.translate(w / 2, 408);
+    ctx.scale(2.35, 2.35);
     drawChestIcon(ctx, 0, 0);
     ctx.restore();
 
-    drawFourPointStar(ctx, 92, 284, 28, 9.5, '#FFE066');
-    drawFourPointStar(ctx, 418, 276, 24, 8, '#74C0FC');
+    drawFourPointStar(ctx, 90, 278, 28, 9.5, '#F59F00');
+    drawFourPointStar(ctx, 420, 276, 24, 8, '#38BDF8');
 
     drawPricePill(
       ctx,
       'CHEST',
       w / 2,
       650,
-      '#DBEAFE',
-      '#60A5FA',
-      '#0F255E',
-      '#0A1A45',
+      '#291A2E',
+      '#140C18',
+      '#0C0610',
+      '#BAE6FD',
       {
-        w: 384,
-        h: 114,
-        fontSize: 64,
-        minFontSize: 48,
+        w: 410,
+        h: 126,
+        fontSize: 74,
+        minFontSize: 54,
         borderWidth: 9,
-        textStroke: 'rgba(255,255,255,0.85)',
-        textStrokeWidth: 7,
+        innerRim: '#60A5FA',
+        glossAlpha: 0.1,
+        textStroke: '#0B050F',
+        textStrokeWidth: 8,
       }
     );
   } else if (tile.type === 'tax') {
     const isLuxury = tile.index === 38;
-    const hdrH = 148;
+    const hdrH = 166;
     const by = inwardAtBottom ? h - hdrH : 0;
     drawPropertyColorBar(
       ctx,
@@ -1136,17 +1158,17 @@ function drawSideTile(
       hdrH,
       by,
       isLuxury ? '#7E22CE' : '#C92A2A',
-      tile.shortName,
+      barLabel,
       inwardAtBottom,
       true
     );
 
-    const iconY = inwardAtBottom ? 446 : 318;
-    const priceY = inwardAtBottom ? 222 : 550;
+    const iconY = inwardAtBottom ? 454 : 314;
+    const priceY = inwardAtBottom ? 214 : 554;
 
     ctx.save();
     ctx.translate(w / 2, iconY);
-    ctx.scale(2.15, 2.15);
+    ctx.scale(2.25, 2.25);
     drawTaxIcon(ctx, 0, 0, isLuxury);
     ctx.restore();
 
@@ -1155,26 +1177,28 @@ function drawSideTile(
       `-$${tile.taxAmount ?? (isLuxury ? 100 : 200)}`,
       w / 2,
       priceY,
-      '#FF8787',
-      '#D92626',
-      '#4A0B0B',
-      '#FFFFFF',
+      '#2B1220',
+      '#160811',
+      '#0C040A',
+      '#FFF5C2',
       {
-        w: 432,
-        h: 186,
-        fontSize: 118,
-        minFontSize: 88,
+        w: 448,
+        h: 202,
+        fontSize: 138,
+        minFontSize: 100,
         borderWidth: 11,
-        textStroke: '#4A0B0B',
-        textStrokeWidth: 12,
+        innerRim: isLuxury ? '#C084FC' : '#FF6B6B',
+        glossAlpha: 0.1,
+        textStroke: '#0B0409',
+        textStrokeWidth: 11,
       }
     );
   }
 
-  // Crisp double beveled gold-bronze border
-  ctx.strokeStyle = 'rgba(255,255,255,0.78)';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(13, 13, w - 26, h - 26);
+  // Crisp double beveled bronze-gold border around pure white ceramic tile face
+  ctx.strokeStyle = 'rgba(26, 15, 8, 0.22)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(15, 15, w - 30, h - 30);
   ctx.strokeStyle = '#B88435';
   ctx.lineWidth = 14;
   ctx.strokeRect(7, 7, w - 14, h - 14);
@@ -1469,7 +1493,7 @@ export function createTileTexture(
     tile.type === 'airport' ||
     tile.type === 'festival';
   const inwardAtBottom = Boolean(opts.inwardAtBottom);
-  const key = `tile:${tile.index}:${inwardAtBottom ? 'b' : 't'}:v2`;
+  const key = `tile:${tile.index}:${inwardAtBottom ? 'b' : 't'}:v3`;
 
   if (isCorner) {
     return getOrCreateTexture(
@@ -1498,12 +1522,13 @@ export function createPropertyBarTexture(
   maxAnisotropy = 4
 ): THREE.CanvasTexture {
   const groupHex = tile.group ? GROUP_COLORS[tile.group] : '#D49B38';
+  const barLabel = getBoardBarLabel(tile);
   return getOrCreateTexture(
-    `propbar:${tile.index}:v2`,
+    `propbar:${tile.index}:v3`,
     512,
-    240,
+    260,
     (ctx, w, h) => {
-      drawPropertyColorBar(ctx, w, h, 0, groupHex, tile.shortName, false, false);
+      drawPropertyColorBar(ctx, w, h, 0, groupHex, barLabel, false, false);
       ctx.strokeStyle = 'rgba(255,255,255,0.45)';
       ctx.lineWidth = 6;
       ctx.strokeRect(4, 4, w - 8, h - 8);

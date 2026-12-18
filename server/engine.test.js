@@ -193,11 +193,22 @@ describe('Cards & Cosmetics catalogs', () => {
 });
 
 describe('Movement, GO, Doubles, and Jail rules', () => {
-  it('moves token and pays $200 when passing GO', () => {
+  it('moves token, increments laps, and pays $200 when passing GO', () => {
     let state = createInitialGameState(makePlayers(2), {}, { now: 1000, shuffleDecks: false });
+    assert.equal(state.players[0].laps, 0);
+    // Starting at 0 and rolling 5 does NOT pass GO -> laps stays 0
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [2, 3] });
+    assert.equal(state.players[0].position, 5);
+    assert.equal(state.players[0].laps, 0);
+    assert.equal(state.players[0].cash, 1500);
+
+    // Passing GO from 38 -> 3 increments laps to 1 and pays +$200
+    state.phase = 'pre_roll';
+    state.pendingBuyTile = null;
     state.players[0].position = 38;
     state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [2, 3] });
     assert.equal(state.players[0].position, 3);
+    assert.equal(state.players[0].laps, 1);
     assert.equal(state.players[0].cash, 1700);
     assert.equal(state.phase, 'buy_or_auction');
     assert.equal(state.pendingBuyTile, 3);
@@ -284,24 +295,66 @@ describe('Movement, GO, Doubles, and Jail rules', () => {
     assert.equal(state.phase, 'post_roll');
   });
 
-  it('allows paying $50 fine and using Get Out of Jail Free (returning card to deck)', () => {
-    let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
+  it('allows paying $50 fine and handles full Thẻ Miễn Tù lifecycle (draw -> use -> 3rd-roll auto-consume)', () => {
+    let state = createInitialGameState(makePlayers(2), { turnSeconds: 25 }, { now: 1000 });
     state.players[0].position = JAIL_INDEX;
     state.players[0].inJail = true;
 
-    state = mustApply(state, 'p1', { type: 'PAY_JAIL_FINE' });
+    state = mustApply(state, 'p1', { type: 'PAY_JAIL_FINE' }, { now: 2000 });
     assert.equal(state.players[0].inJail, false);
     assert.equal(state.players[0].cash, 1450);
     assert.equal(state.phase, 'pre_roll');
 
-    // Test jail card return to bottom of chanceDeck
+    // 1. Drawing Thẻ Miễn Tù emits jail_card_gain (NOT jail_free!) and stores card
+    state.players[0].position = 5;
+    state.chanceDeck = ['chance_jail_free', ...state.chanceDeck.filter((id) => id !== 'chance_jail_free')];
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 1], now: 3000 }); // tile 7 Chance
+    assert.equal(state.phase, 'card_reveal');
+    state = mustApply(state, 'p1', { type: 'ACK_CARD' }, { now: 3500 });
+    assert.deepEqual(state.players[0].jailCards, ['chance']);
+    const gainEv = state.recentEvents[state.recentEvents.length - 1];
+    assert.equal(gainEv.kind, 'jail_card_gain');
+    assert.ok(gainEv.text.includes('Thẻ Miễn Tù'));
+    assert.ok(!state.chanceDeck.includes('chance_jail_free'));
+
+    // 2. Entering Jail while holding a card still puts player inJail, then USE_JAIL_CARD consumes 1 card, returns to deck, refreshes timer
     state.players[0].inJail = true;
-    state.chanceDeck = state.chanceDeck.filter((id) => id !== 'chance_jail_free');
-    state.players[0].jailCards.push('chance');
-    state = mustApply(state, 'p1', { type: 'USE_JAIL_CARD' });
+    state.players[0].position = JAIL_INDEX;
+    state.players[0].jailTurns = 0;
+    state.phase = 'pre_roll';
+    state = mustApply(state, 'p1', { type: 'USE_JAIL_CARD' }, { now: 5000 });
     assert.equal(state.players[0].inJail, false);
+    assert.equal(state.players[0].jailTurns, 0);
     assert.equal(state.players[0].jailCards.length, 0);
     assert.equal(state.chanceDeck[state.chanceDeck.length - 1], 'chance_jail_free');
+    assert.equal(state.actionDeadline, 5000 + 25_000);
+    const useEv = state.recentEvents[state.recentEvents.length - 1];
+    assert.equal(useEv.kind, 'jail_free');
+    assert.equal(useEv.cardUsed, true);
+    assert.equal(useEv.amount, 1);
+    assert.ok(useEv.text.includes('còn 0 thẻ'));
+
+    // 3. On 3rd failed jail roll while holding a card (even with $0 cash), auto-consumes 1 card instead of $50 fine/debt
+    state.players[0].position = JAIL_INDEX;
+    state.players[0].inJail = true;
+    state.players[0].jailTurns = 2;
+    state.players[0].cash = 0;
+    state.communityDeck = state.communityDeck.filter((id) => id !== 'community_jail_free');
+    state.players[0].jailCards.push('community');
+    state.properties[15].ownerId = 'p1';
+
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [2, 3], now: 8000 });
+    assert.equal(state.players[0].inJail, false);
+    assert.equal(state.players[0].jailTurns, 0);
+    assert.equal(state.players[0].jailCards.length, 0);
+    assert.equal(state.players[0].cash, 0); // No $50 charge, no debt!
+    assert.equal(state.players[0].position, 15);
+    assert.equal(state.phase, 'post_roll');
+    assert.equal(state.communityDeck[state.communityDeck.length - 1], 'community_jail_free');
+    const autoUseEv = state.recentEvents.find(
+      (e) => e.kind === 'jail_free' && e.cardUsed === true && e.time === 8000
+    );
+    assert.ok(autoUseEv);
   });
 });
 
@@ -331,11 +384,13 @@ describe('Corner Tile 20 — Airport (Sân Bay)', () => {
     // Cannot fly to Airport tile itself
     assert.equal(applyAction(state, 'p1', { type: 'FLY_TO_TILE', tileIndex: 20 }).ok, false);
 
-    // Fly to Reading Railroad (#5 < 20) -> passes GO (+$200) and pays rent ($25) to p2!
+    // Fly to Reading Railroad (#5 < 20) -> passes GO (+$200, laps +1) and pays rent ($25) to p2!
     const cashBefore = state.players[0].cash;
+    assert.equal(state.players[0].laps, 0);
     state = mustApply(state, 'p1', { type: 'FLY_TO_TILE', tileIndex: 5 }, { now: 6000 });
     assert.equal(state.players[0].atAirport, false);
     assert.equal(state.players[0].position, 5);
+    assert.equal(state.players[0].laps, 1);
     assert.equal(state.lastMove.reason, 'airport');
     assert.equal(state.lastMove.passedGo, true);
     assert.equal(state.players[0].cash, cashBefore + 200 - 25);
@@ -344,15 +399,16 @@ describe('Corner Tile 20 — Airport (Sân Bay)', () => {
     assert.equal(state.phase, 'post_roll');
   });
 
-  it('does not award GO salary when flying to tile > 20, and allows normal ROLL_DICE in airport_select', () => {
+  it('does not award GO salary or lap when flying to tile > 20, and allows normal ROLL_DICE in airport_select', () => {
     let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
     state.players[0].position = AIRPORT_INDEX;
     state.players[0].atAirport = true;
     state.phase = 'airport_select';
 
-    // Branch A: Fly to Boardwalk (39 > 20) -> no +$200, enters buy_or_auction
+    // Branch A: Fly to Boardwalk (39 > 20) -> no +$200, laps stays 0, enters buy_or_auction
     const flew = mustApply(state, 'p1', { type: 'FLY_TO_TILE', tileIndex: 39 });
     assert.equal(flew.players[0].position, 39);
+    assert.equal(flew.players[0].laps, 0);
     assert.equal(flew.players[0].cash, 1500);
     assert.equal(flew.lastMove.passedGo, false);
     assert.equal(flew.phase, 'buy_or_auction');
@@ -426,14 +482,49 @@ describe('Corner Tile 30 — Tổ Chức Giải Đấu (Festival)', () => {
   });
 });
 
-describe('Upgrade Prompt, Free Build vs Strict Hasbro Build, and Bank Shortage', () => {
-  it('freeBuild=true (default) opens upgrade_prompt when landing on own street and upgrades without full set', () => {
+describe('Upgrade Rules — Lap 1 Gate, On-Tile-Only, boughtTileThisTurn, and Bank Shortage', () => {
+  it('blocks BUILD_HOUSE and skips upgrade_prompt on Lap 1 (laps === 0), then unlocks after passing GO (roll, Chance, Airport)', () => {
     let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
     assert.equal(state.rules.freeBuild, true);
     assert.equal(DEFAULT_RULES.freeBuild, true);
+    assert.equal(state.players[0].laps, 0);
     state.properties[3].ownerId = 'p1'; // Baltic ($60, houseCost $50)
 
+    // Landing on own tile during Lap 1 does NOT open upgrade_prompt
     state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 2] }); // tile 3
+    assert.equal(state.players[0].position, 3);
+    assert.equal(state.players[0].laps, 0);
+    assert.equal(state.phase, 'post_roll');
+    assert.equal(state.pendingUpgradeTile, null);
+    assert.ok(
+      state.recentEvents[state.recentEvents.length - 1].text.includes('cần qua vòng 1')
+    );
+
+    const lapBlocked = canBuildOn(state, 'p1', 3);
+    assert.equal(lapBlocked.ok, false);
+    assert.ok(lapBlocked.reason.includes('vòng đầu tiên'));
+    assert.equal(applyAction(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 3 }).ok, false);
+
+    // Moving backwards (Chance -3) and Go To Jail do NOT increment laps
+    state.players[0].position = 34;
+    state.phase = 'pre_roll';
+    state.chanceDeck = ['chance_back_3', ...state.chanceDeck.filter((id) => id !== 'chance_back_3')];
+    state.communityDeck = ['community_bank_error', ...state.communityDeck.filter((id) => id !== 'community_bank_error')];
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 1] }); // 36 Chance
+    state = mustApply(state, 'p1', { type: 'ACK_CARD' }); // back to 33
+    assert.equal(state.players[0].laps, 0);
+    state = mustApply(state, 'p1', { type: 'ACK_CARD' }); // bank error
+    assert.equal(state.players[0].laps, 0);
+
+    // Passing GO via normal roll (38 -> 3) sets laps = 1 and opens upgrade_prompt on Baltic!
+    state.players[0].position = 38;
+    state.phase = 'pre_roll';
+    state.canRollAgain = false;
+    state.doublesCount = 0;
+    const cashBeforePass = state.players[0].cash;
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [2, 3] }); // 38 + 5 = 3
+    assert.equal(state.players[0].laps, 1);
+    assert.equal(state.players[0].position, 3);
     assert.equal(state.phase, 'upgrade_prompt');
     assert.equal(state.pendingUpgradeTile, 3);
     assert.equal(canBuildOn(state, 'p1', 3).ok, true);
@@ -442,11 +533,11 @@ describe('Upgrade Prompt, Free Build vs Strict Hasbro Build, and Bank Shortage',
     assert.equal(state.phase, 'post_roll');
     assert.equal(state.pendingUpgradeTile, null);
     assert.equal(state.properties[3].houses, 1);
-    assert.equal(state.players[0].cash, 1450);
+    assert.equal(state.players[0].cash, cashBeforePass + GO_SALARY - 50);
     assert.equal(state.bankHouses, 31);
     assert.equal(getEffectiveRent(state, 3), 20); // Baltic 1H rent = $20
 
-    // Test SKIP_UPGRADE
+    // Test SKIP_UPGRADE on later landing
     state.players[0].position = 0;
     state.phase = 'pre_roll';
     state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 2] });
@@ -454,39 +545,105 @@ describe('Upgrade Prompt, Free Build vs Strict Hasbro Build, and Bank Shortage',
     state = mustApply(state, 'p1', { type: 'SKIP_UPGRADE' });
     assert.equal(state.phase, 'post_roll');
     assert.equal(state.pendingUpgradeTile, null);
+
+    // Passing GO via Chance Advance to Illinois (36 -> 24) increments laps
+    state.players[0].position = 33;
+    state.phase = 'pre_roll';
+    state.chanceDeck = ['chance_illinois', ...state.chanceDeck.filter((id) => id !== 'chance_illinois')];
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 2] }); // 36
+    state = mustApply(state, 'p1', { type: 'ACK_CARD' }); // -> 24 passing GO
+    assert.equal(state.players[0].position, 24);
+    assert.equal(state.players[0].laps, 2);
+
+    // Passing GO via Airport flight (20 -> 3) from laps=0 increments laps to 1 and opens upgrade_prompt!
+    let airState = createInitialGameState(makePlayers(2), {}, { now: 1000 });
+    airState.properties[3].ownerId = 'p1';
+    airState.players[0].position = AIRPORT_INDEX;
+    airState.players[0].atAirport = true;
+    airState.phase = 'airport_select';
+    airState = mustApply(airState, 'p1', { type: 'FLY_TO_TILE', tileIndex: 3 });
+    assert.equal(airState.players[0].laps, 1);
+    assert.equal(airState.phase, 'upgrade_prompt');
+    assert.equal(airState.pendingUpgradeTile, 3);
   });
 
-  it('freeBuild=false enforces strict Hasbro full-set + even building/selling', () => {
-    let state = createInitialGameState(makePlayers(2), { freeBuild: false });
+  it('rejects remote building and same-turn newly bought tiles (boughtTileThisTurn), allows upgrade on later visit without full set', () => {
+    let state = createInitialGameState(makePlayers(2), { freeBuild: false }, { now: 1000 });
+    state.players[0].laps = 1;
+    state.players[0].position = 1;
     state.properties[1].ownerId = 'p1';
-    assert.equal(canBuildOn(state, 'p1', 1).ok, false);
-
-    // Complete brown set
     state.properties[3].ownerId = 'p1';
     assert.equal(hasFullGroup(state, 'p1', 'brown'), true);
-    assert.equal(calculateRent(state, 1, 0, 1), 4); // 2x unimproved full set
+    assert.equal(calculateRent(state, 1, 0, 1), 4); // 2x unimproved full set still applies
 
+    // Remote tile (position 1 !== tileIndex 3) is REJECTED
+    const remoteCheck = canBuildOn(state, 'p1', 3);
+    assert.equal(remoteCheck.ok, false);
+    assert.ok(remoteCheck.reason.includes('đúng ô đất'));
+    assert.equal(applyAction(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 3 }).ok, false);
+
+    // Standing on tile 1 with laps >= 1 succeeds (even with freeBuild=false and uneven houses!)
     state = mustApply(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 1 });
-    assert.equal(state.properties[1].houses, 1);
-    assert.equal(state.bankHouses, 31);
-
-    // Cannot build 2nd house on tile 1 before tile 3 has 1
-    assert.equal(canBuildOn(state, 'p1', 1).ok, false);
-
-    state = mustApply(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 3 });
     state = mustApply(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 1 });
     assert.equal(state.properties[1].houses, 2);
+    assert.equal(state.properties[3].houses, 0);
+    assert.equal(state.bankHouses, 30);
 
-    // Must sell from tile 1 first (2 > 1)
-    assert.equal(canSellOn(state, 'p1', 3).ok, false);
+    // Selling from tile 1 works cleanly
     assert.equal(canSellOn(state, 'p1', 1).ok, true);
     state = mustApply(state, 'p1', { type: 'SELL_HOUSE', tileIndex: 1 });
     assert.equal(state.properties[1].houses, 1);
-    assert.equal(state.players[0].cash, 1500 - 150 + 25);
+    assert.equal(state.players[0].cash, 1500 - 100 + 25);
+
+    // Debt phase blocks building even when standing on own tile
+    state.phase = 'debt';
+    state.pendingDebt = {
+      playerId: 'p1',
+      creditorId: null,
+      amount: 100,
+      reason: 'test',
+      resumePhase: 'post_roll',
+      afterPay: null,
+      toPot: false,
+      eventKind: 'tax',
+    };
+    assert.equal(canBuildOn(state, 'p1', 1).ok, false);
+
+    // Same-turn bought tile (boughtTileThisTurn) blocks upgrading on that landing, then allows later visit!
+    let buyState = createInitialGameState(makePlayers(2), {}, { now: 1000 });
+    buyState.players[0].laps = 1;
+    buyState.players[0].position = 3;
+    buyState = mustApply(buyState, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 2] }); // tile 6 Oriental Ave
+    assert.equal(buyState.phase, 'buy_or_auction');
+    buyState = mustApply(buyState, 'p1', { type: 'BUY_PROPERTY' });
+    assert.equal(buyState.boughtTileThisTurn, 6);
+    assert.equal(buyState.phase, 'post_roll');
+
+    const sameTurnCheck = canBuildOn(buyState, 'p1', 6);
+    assert.equal(sameTurnCheck.ok, false);
+    assert.ok(sameTurnCheck.reason.includes('vừa mua ô này'));
+    assert.equal(applyAction(buyState, 'p1', { type: 'BUILD_HOUSE', tileIndex: 6 }).ok, false);
+
+    // Next turn clears boughtTileThisTurn; landing on tile 6 again opens upgrade_prompt and upgrades!
+    buyState = mustApply(buyState, 'p1', { type: 'END_TURN' });
+    assert.equal(buyState.boughtTileThisTurn, null);
+    buyState.properties[5].ownerId = 'p2';
+    buyState = mustApply(buyState, 'p2', { type: 'ROLL_DICE' }, { dice: [2, 3] });
+    buyState = mustApply(buyState, 'p2', { type: 'END_TURN' });
+
+    // p1 rolls around and lands on tile 6 again
+    buyState.players[0].position = 3;
+    buyState = mustApply(buyState, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 2] }); // tile 6
+    assert.equal(buyState.phase, 'upgrade_prompt');
+    assert.equal(buyState.pendingUpgradeTile, 6);
+    assert.equal(canBuildOn(buyState, 'p1', 6).ok, true);
+    buyState = mustApply(buyState, 'p1', { type: 'UPGRADE_PROPERTY' });
+    assert.equal(buyState.properties[6].houses, 1);
   });
 
   it('enforces 32 houses and 12 hotels bank shortage and exact return on upgrade', () => {
     let state = createInitialGameState(makePlayers(2));
+    state.players[0].laps = 1;
     state.players[0].cash = 5000;
     state.properties[37].ownerId = 'p1';
     state.properties[39].ownerId = 'p1';
@@ -495,9 +652,11 @@ describe('Upgrade Prompt, Free Build vs Strict Hasbro Build, and Bank Shortage',
     state.bankHouses = 0;
 
     state.properties[1].ownerId = 'p1';
+    state.players[0].position = 1;
     assert.equal(canBuildOn(state, 'p1', 1).ok, false);
 
-    // Upgrading 4 -> hotel returns 4 houses to bank
+    // Upgrading 4 -> hotel while standing on tile 37 returns 4 houses to bank
+    state.players[0].position = 37;
     state = mustApply(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 37 });
     assert.equal(state.properties[37].houses, 5);
     assert.equal(state.bankHotels, 11);
@@ -505,6 +664,7 @@ describe('Upgrade Prompt, Free Build vs Strict Hasbro Build, and Bank Shortage',
 
     // Hotel shortage blocks upgrading when bankHotels === 0
     state.bankHotels = 0;
+    state.players[0].position = 39;
     assert.equal(canBuildOn(state, 'p1', 39).ok, false);
 
     // Selling hotel back down requires >= 4 bank houses
@@ -921,30 +1081,55 @@ describe('Bot AI & RoomController sanity', () => {
     assert.ok(state.turnNumber > 10 || state.phase === 'finished');
   });
 
-  it('caps bot spontaneous post_roll freeBuild builds on single unmonopolized streets at 2 houses and >= $450 reserve', () => {
-    let state = createInitialGameState(makePlayers(2, true), { freeBuild: true }, { now: 1000 });
+  it('bots never build remotely in post_roll, upgrade smartly in upgrade_prompt, prioritize USE_JAIL_CARD, and fly smartly from Airport', () => {
+    let state = createInitialGameState(makePlayers(2, true), {}, { now: 1000 });
     state.phase = 'post_roll';
+    state.players[0].laps = 1;
+    state.players[0].position = 0;
     state.players[0].cash = 1500;
-    state.properties[1].ownerId = 'p1'; // Single brown street (not full set), houseCost $50
+    state.properties[1].ownerId = 'p1'; // Remote tile
 
-    // Builds 1st and 2nd house, then ends turn instead of spamming to Hotel
-    let act1 = chooseBotAction(state, 'p1');
-    assert.deepEqual(act1, { type: 'BUILD_HOUSE', tileIndex: 1 });
-    state = mustApply(state, 'p1', act1, { isAutoPlay: true });
-    assert.equal(state.properties[1].houses, 1);
-
-    let act2 = chooseBotAction(state, 'p1');
-    assert.deepEqual(act2, { type: 'BUILD_HOUSE', tileIndex: 1 });
-    state = mustApply(state, 'p1', act2, { isAutoPlay: true });
-    assert.equal(state.properties[1].houses, 2);
-
-    let act3 = chooseBotAction(state, 'p1');
-    assert.deepEqual(act3, { type: 'END_TURN' });
-
-    // Respects $450 cash reserve on unmonopolized single street
-    state.properties[1].houses = 0;
-    state.players[0].cash = 480; // 480 - 50 = 430 < 450 -> should NOT build
+    // Never attempts remote building in post_roll
     assert.deepEqual(chooseBotAction(state, 'p1'), { type: 'END_TURN' });
+
+    // Smart upgrade_prompt decisions (buffer $150 for < 2 houses, $80 for >= 2 houses)
+    state.players[0].position = 1;
+    state.phase = 'upgrade_prompt';
+    state.pendingUpgradeTile = 1;
+    state.players[0].cash = 200; // 200 - 50 = 150 >= 150 -> upgrade!
+    assert.deepEqual(chooseBotAction(state, 'p1'), { type: 'UPGRADE_PROPERTY' });
+
+    state.players[0].cash = 190; // 190 - 50 = 140 < 150 -> skip!
+    assert.deepEqual(chooseBotAction(state, 'p1'), { type: 'SKIP_UPGRADE' });
+
+    state.properties[1].houses = 2;
+    state.players[0].cash = 130; // 130 - 50 = 80 >= 80 -> upgrade!
+    assert.deepEqual(chooseBotAction(state, 'p1'), { type: 'UPGRADE_PROPERTY' });
+
+    // Prioritizes USE_JAIL_CARD whenever holding one (even in late game)
+    state.phase = 'pre_roll';
+    state.pendingUpgradeTile = null;
+    state.players[0].inJail = true;
+    state.players[0].position = JAIL_INDEX;
+    state.players[0].jailCards.push('chance');
+    state.properties[37].ownerId = 'p2';
+    state.properties[39].ownerId = 'p2';
+    state.properties[37].houses = 4;
+    state.properties[39].houses = 4; // opponentBuildings >= 6 (lateGame)
+    assert.deepEqual(chooseBotAction(state, 'p1'), { type: 'USE_JAIL_CARD' });
+
+    // Airport flight considers own high-rent street when laps >= 1 and rich enough
+    let airState = createInitialGameState(makePlayers(2, true), {}, { now: 1000 });
+    airState.phase = 'airport_select';
+    airState.players[0].position = AIRPORT_INDEX;
+    airState.players[0].atAirport = true;
+    airState.players[0].laps = 1;
+    airState.players[0].cash = 1000;
+    airState.properties[1].ownerId = 'p1';
+    airState.properties[3].ownerId = 'p1';
+    airState.properties[39].ownerId = 'p1'; // Boardwalk (houseCost $200, 1H rent $200)
+    const airAct = chooseBotAction(airState, 'p1');
+    assert.deepEqual(airAct, { type: 'FLY_TO_TILE', tileIndex: 39 });
   });
 
   it('manages room lifecycle, new rules, distinct ring colors, and host transfer', () => {

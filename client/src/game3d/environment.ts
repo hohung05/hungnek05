@@ -24,7 +24,6 @@ import {
   createCardBackTexture,
   createCenterPlazaTexture,
   createHazardStripeTexture,
-  createPriceBadgeTexture,
   createPropertyBarTexture,
   createRingTexture,
   createSoftGlowTexture,
@@ -245,9 +244,9 @@ function createWorldMaterials(): WorldMaterials {
       metalness: 0.48,
     }),
     ivory: new THREE.MeshStandardMaterial({
-      color: 0xf6ebd4,
-      roughness: 0.36,
-      metalness: 0.04,
+      color: 0xfcfbf7,
+      roughness: 0.44,
+      metalness: 0.03,
     }),
     grassTop: new THREE.MeshStandardMaterial({
       color: 0x4bc44d,
@@ -1411,10 +1410,6 @@ interface InternalTileState {
   ownerHex: string | null;
   rentText: string | null;
   festivalMult: number;
-  badgeSprite?: THREE.Sprite;
-  badgeMat?: THREE.SpriteMaterial;
-  badgeBaseY: number;
-  badgeKey: string;
   highlightMesh: THREE.Mesh;
   highlightMat: THREE.MeshBasicMaterial;
   highlightMode: TileHighlightMode;
@@ -1911,8 +1906,8 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
     });
     const topMat = new THREE.MeshStandardMaterial({
       map: topTex,
-      roughness: 0.3,
-      metalness: 0.04,
+      roughness: 0.58,
+      metalness: 0.02,
     });
     const topPlane = new THREE.Mesh(isCorner ? cornerTopGeo : sideTopGeo, topMat);
     topPlane.rotation.order = 'YXZ';
@@ -1946,8 +1941,8 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
       const barTopTex = createPropertyBarTexture(def, maxAnisotropy);
       const barTopMat = new THREE.MeshStandardMaterial({
         map: barTopTex,
-        roughness: 0.28,
-        metalness: 0.04,
+        roughness: 0.48,
+        metalness: 0.02,
       });
       const barTop = new THREE.Mesh(colorBarTopGeo, barTopMat);
       barTop.rotation.order = 'YXZ';
@@ -1957,11 +1952,9 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
       tg.add(barTop);
     }
 
-    // Crisp ownership ribbon bar + floating 3D illuminated price/rent hologram badge (ownable tiles)
+    // Crisp physical 3D ownership ribbon bar along the outer rim (price/rent labels now render as Retina DOM overlays)
     let ownerBar: THREE.Mesh | undefined;
     let ownerBarMat: THREE.MeshStandardMaterial | undefined;
-    let badgeSprite: THREE.Sprite | undefined;
-    let badgeMat: THREE.SpriteMaterial | undefined;
     const defaultPriceText =
       typeof def.price === 'number' ? `$${def.price.toLocaleString('en-US')}` : '';
     const defaultBaseRentText =
@@ -1972,13 +1965,12 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
           : def.type === 'utility'
             ? '4×🎲'
             : defaultPriceText;
-    const badgeBaseY = 0.8 + (i % 2) * 0.14;
 
     if (isOwnable) {
       ownerBarMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
-        roughness: 0.22,
-        metalness: 0.22,
+        roughness: 0.24,
+        metalness: 0.2,
         emissive: 0x000000,
         emissiveIntensity: 0.36,
       });
@@ -1991,18 +1983,6 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
       ownerBar.castShadow = true;
       ownerBar.visible = false;
       tg.add(ownerBar);
-
-      badgeMat = new THREE.SpriteMaterial({
-        transparent: true,
-        opacity: 0.96,
-        depthWrite: false,
-      });
-      badgeSprite = new THREE.Sprite(badgeMat);
-      badgeSprite.position.set(-layout.inward.x * 0.12, badgeBaseY, -layout.inward.z * 0.12);
-      badgeSprite.scale.set(0.96, 0.53, 1);
-      badgeSprite.visible = false;
-      badgeSprite.renderOrder = 5;
-      tg.add(badgeSprite);
     }
 
     // Luminous tile highlight plate (active / selected / target)
@@ -2073,10 +2053,6 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
       ownerHex: null,
       rentText: null,
       festivalMult: 1,
-      badgeSprite,
-      badgeMat,
-      badgeBaseY,
-      badgeKey: '',
       highlightMesh,
       highlightMat,
       highlightMode: 'none',
@@ -2163,63 +2139,6 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
   motes.renderOrder = 3;
   group.add(motes);
 
-  // --- Floating Illuminated Price/Rent Badge Sync ---
-
-  function refreshTileBadge(st: InternalTileState): void {
-    if (!st.isOwnable || !st.badgeSprite || !st.badgeMat) return;
-
-    const isOwned = Boolean(st.ownerHex);
-    const isHighlighted = st.highlightMode !== 'none';
-    const hasFestival = st.festivalMult > 1;
-    const shouldShow =
-      priceDisplayMode === 'all' || isOwned || isHighlighted || hasFestival;
-
-    st.badgeSprite.visible = shouldShow;
-    if (!shouldShow) return;
-
-    const priceStr = isOwned
-      ? st.rentText || st.defaultBaseRentText
-      : st.defaultPriceText;
-    const labelStr = hasFestival
-      ? undefined
-      : isHighlighted
-        ? st.shortName
-        : isOwned
-          ? 'THUÊ'
-          : undefined;
-    const accentHex = hasFestival
-      ? '#FFD43B'
-      : isOwned
-        ? st.ownerHex!
-        : isHighlighted
-          ? '#74F2FF'
-          : '#FFD43B';
-
-    const key = `${priceStr}|${labelStr ?? ''}|${accentHex}|${isOwned ? 1 : 0}|${st.festivalMult}`;
-    if (st.badgeKey !== key) {
-      st.badgeKey = key;
-      st.badgeMat.map = createPriceBadgeTexture({
-        price: priceStr,
-        label: labelStr,
-        accentHex,
-        isOwned,
-        festivalMult: hasFestival ? st.festivalMult : undefined,
-        maxAnisotropy: Math.min(4, maxAnisotropy),
-      });
-      st.badgeMat.needsUpdate = true;
-    }
-
-    // Clean non-overlapping scaling: slightly larger on active/selected/festival, crisp compact in 'all' mode
-    const scaleW = hasFestival || isHighlighted ? 1.24 : isOwned ? 1.05 : 0.94;
-    const scaleH = scaleW * 0.55;
-    st.badgeSprite.scale.set(scaleW, scaleH, 1);
-    st.badgeBaseY = isOwned
-      ? 1.12 + (st.handle.index % 2) * 0.08
-      : priceDisplayMode === 'all'
-        ? 0.76 + (st.handle.index % 2) * 0.16
-        : 0.96;
-  }
-
   // --- Public Control Methods ---
 
   function setTileOwner(
@@ -2257,8 +2176,6 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
       st.colorBarMat.color.copy(st.baseBarColor);
       st.colorBarMat.emissive.copy(st.baseBarColor).multiplyScalar(0.1);
     }
-
-    refreshTileBadge(st);
   }
 
   function setTileHighlight(index: number, mode: TileHighlightMode): void {
@@ -2278,7 +2195,6 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
         st.highlightMat.color.setHex(0xffb703);
       }
     }
-    refreshTileBadge(st);
   }
 
   function setTileSelectHighlight(indices: number[], colorHex = '#38bdf8'): void {
@@ -2301,12 +2217,7 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
   }
 
   function setPriceDisplayMode(mode: PriceDisplayMode): void {
-    const next: PriceDisplayMode = mode === 'all' ? 'all' : 'smart';
-    if (next === priceDisplayMode) return;
-    priceDisplayMode = next;
-    for (let i = 0; i < tileStates.length; i++) {
-      refreshTileBadge(tileStates[i]);
-    }
+    priceDisplayMode = mode === 'all' ? 'all' : 'smart';
   }
 
   function getPriceDisplayMode(): PriceDisplayMode {
@@ -2449,10 +2360,6 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
         } else {
           st.highlightMat.opacity = 0.18 + wave * 0.14;
         }
-      }
-
-      if (st.badgeSprite && st.badgeSprite.visible) {
-        st.badgeSprite.position.y = st.badgeBaseY + Math.sin(t * 2.4 + i * 0.55) * 0.045;
       }
     }
 

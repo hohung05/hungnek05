@@ -199,6 +199,7 @@ export type EventKind =
   | 'build'
   | 'sell'
   | 'jail'
+  | 'jail_card_gain'
   | 'jail_free'
   | 'airport_ready'
   | 'airport_fly'
@@ -226,6 +227,7 @@ export interface LobbyPlayer {
 export interface PlayerState extends LobbyPlayer {
   cash: number;
   position: number;
+  laps: number;
   inJail: boolean;
   jailTurns: number;
   jailCards: CardDeck[];
@@ -350,6 +352,7 @@ export interface GameEvent {
   dice?: [number, number];
   isDouble?: boolean;
   cardId?: string;
+  cardUsed?: boolean;
 }
 
 export interface GameState {
@@ -369,6 +372,7 @@ export interface GameState {
   canRollAgain: boolean;
   lastMove: MoveRecord | null;
   pendingBuyTile: number | null;
+  boughtTileThisTurn: number | null;
   pendingUpgradeTile: number | null;
   pendingCard: PendingCard | null;
   pendingUtility: PendingUtility | null;

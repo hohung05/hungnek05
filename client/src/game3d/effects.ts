@@ -2,10 +2,8 @@ import * as THREE from 'three';
 import { getTileLayout } from './constants';
 import {
   createBeamGradientTexture,
-  createFestivalBadgeTexture,
   createRingTexture,
   createSoftGlowTexture,
-  createSpotlightPlaqueTexture,
   createStarTexture,
 } from './textures';
 
@@ -431,26 +429,11 @@ export function createEffectsManager(): EffectsManager {
     spotGroup.add(sm);
     spotMotes.push(sm);
   }
-
-  // Razor-sharp illuminated 3D billboard plaque hovering above the light beam
-  const spotPlaqueMat = new THREE.SpriteMaterial({
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-    depthTest: false,
-  });
-  const spotPlaque = new THREE.Sprite(spotPlaqueMat);
-  spotPlaque.position.set(0, 2.38, 0);
-  spotPlaque.scale.set(2.05, 1.02, 1);
-  spotPlaque.renderOrder = 12;
-  spotGroup.add(spotPlaque);
+  // Spotlight text plaque now renders via crisp 60fps Retina DOM overlay
   group.add(spotGroup);
 
   let spotActive = false;
   let spotAlpha = 0;
-  let spotHasPlaque = false;
-  let spotPlaqueKey = '';
-  let spotPlaqueBaseY = 2.38;
 
   // --- 3. Persistent Hosted Festival Tile 3D Aura (Golden Pillar + Spinning Trophy + 🏆 ×N) ---
   const festGroup = new THREE.Group();
@@ -521,23 +504,10 @@ export function createEffectsManager(): EffectsManager {
     festGroup.add(fm);
     festMotes.push(fm);
   }
-
-  const festBadgeMat = new THREE.SpriteMaterial({
-    map: createFestivalBadgeTexture(2),
-    transparent: true,
-    opacity: 0.98,
-    depthWrite: false,
-    depthTest: false,
-  });
-  const festBadge = new THREE.Sprite(festBadgeMat);
-  festBadge.position.set(0, 2.58, 0);
-  festBadge.scale.set(1.56, 0.78, 1);
-  festBadge.renderOrder = 11;
-  festGroup.add(festBadge);
+  // Festival 🏆 ×N badge now renders via crisp 60fps Retina DOM overlay above the 3D spinning trophy
   group.add(festGroup);
 
   let festActive = false;
-  let festMultCurrent = 2;
 
   // --- Dynamic Transient Effect Pools ---
   const shockwaves: ShockwaveItem[] = [];
@@ -757,38 +727,6 @@ export function createEffectsManager(): EffectsManager {
     spotRing.scale.setScalar(sx * 1.52);
     spotFloor.scale.setScalar(sx * 1.75);
 
-    // Pull billboard plaque gently inward on outer left/right diamond corners (#10, #30 & neighbors)
-    // so it never clips off 375px / 390px portrait viewport edges!
-    const screenX = (layout.x - layout.z) * Math.SQRT1_2;
-    const absSX = Math.abs(screenX);
-    const pull = absSX > 4.4 ? -Math.sign(screenX) * Math.min(1.42, (absSX - 4.4) * 0.44) : 0;
-    const isOuterCorner = layout.index === 10 || layout.index === 30;
-    const plaqueW = isOuterCorner ? 1.84 : absSX > 5.4 ? 1.94 : 2.08;
-    spotPlaque.scale.set(plaqueW, plaqueW * 0.5, 1);
-    spotPlaque.position.x = pull * Math.SQRT1_2;
-    spotPlaque.position.z = -pull * Math.SQRT1_2;
-    spotPlaqueBaseY = layout.index === 20 ? 2.12 : 2.38;
-    spotPlaque.position.y = spotPlaqueBaseY;
-
-    if (info && (info.title || info.valueText)) {
-      const key = `${info.title}|${info.valueText}|${accentHex}|${info.subText ?? ''}`;
-      if (spotPlaqueKey !== key) {
-        spotPlaqueKey = key;
-        spotPlaqueMat.map = createSpotlightPlaqueTexture({
-          title: info.title,
-          valueText: info.valueText,
-          accentHex,
-          subText: info.subText,
-        });
-        spotPlaqueMat.needsUpdate = true;
-      }
-      spotHasPlaque = true;
-      spotPlaque.visible = true;
-    } else {
-      spotHasPlaque = false;
-      spotPlaque.visible = false;
-    }
-
     spotActive = true;
     spotGroup.visible = true;
   }
@@ -903,28 +841,14 @@ export function createEffectsManager(): EffectsManager {
     });
   }
 
-  function setFestivalTile(index: number | null, multiplier = 2): void {
+  function setFestivalTile(index: number | null, _multiplier = 2): void {
     if (index === null || index === undefined || Number.isNaN(index)) {
       festActive = false;
       festGroup.visible = false;
       return;
     }
     const layout = getTileLayout(index);
-    const mult = Math.max(2, Math.min(5, Math.trunc(multiplier || 2)));
     festGroup.position.set(layout.x, 0, layout.z);
-
-    // Keep floating 🏆 ×N hologram badge cleanly inside 390px viewport even on outer-edge tiles
-    const screenX = (layout.x - layout.z) * Math.SQRT1_2;
-    const absSX = Math.abs(screenX);
-    const pull = absSX > 4.8 ? -Math.sign(screenX) * Math.min(0.95, (absSX - 4.8) * 0.36) : 0;
-    festBadge.position.x = pull * Math.SQRT1_2;
-    festBadge.position.z = -pull * Math.SQRT1_2;
-
-    if (festMultCurrent !== mult) {
-      festMultCurrent = mult;
-      festBadgeMat.map = createFestivalBadgeTexture(mult);
-      festBadgeMat.needsUpdate = true;
-    }
     festActive = true;
     festGroup.visible = true;
   }
@@ -1037,12 +961,10 @@ export function createEffectsManager(): EffectsManager {
       spotRingMat.opacity = 0.64 * spotAlpha * pulse;
       spotFloorMat.opacity = 0.2 * spotAlpha;
       spotMoteMat.opacity = 0.64 * spotAlpha;
-      spotPlaqueMat.opacity = spotHasPlaque ? spotAlpha : 0;
 
       spotOuterBeam.rotation.y = t * 0.72;
       spotInnerBeam.rotation.y = -t * 1.15;
       spotRing.rotation.z = -t * 1.35;
-      spotPlaque.position.y = spotPlaqueBaseY + Math.sin(t * 2.8) * 0.08;
 
       for (let i = 0; i < spotMoteCount; i++) {
         const phase = ((t * 0.62 + i / spotMoteCount) % 1 + 1) % 1;
@@ -1068,7 +990,6 @@ export function createEffectsManager(): EffectsManager {
       festTrophyBuilt.root.rotation.y = t * 1.55;
       festTrophyBuilt.root.position.y = 1.46 + Math.sin(t * 2.6) * 0.09;
       festTrophyBuilt.star.rotation.y = -t * 2.8;
-      festBadge.position.y = 2.52 + Math.sin(t * 2.6 + 0.8) * 0.07;
 
       for (let i = 0; i < festMoteCount; i++) {
         const phase = ((t * 0.55 + i / festMoteCount) % 1 + 1) % 1;
@@ -1321,13 +1242,11 @@ export function createEffectsManager(): EffectsManager {
     spotRingMat.dispose();
     spotFloorMat.dispose();
     spotMoteMat.dispose();
-    spotPlaqueMat.dispose();
 
     festOuterMat.dispose();
     festInnerMat.dispose();
     festRingMat.dispose();
     festMoteMat.dispose();
-    festBadgeMat.dispose();
   }
 
   return {

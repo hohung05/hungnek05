@@ -602,9 +602,20 @@ export function App() {
           playSpecialSfx('jailSlam');
           if (pid) pushFloatingText(pid, '🚔 VÀO TÙ!', 'bad');
           break;
+        case 'jail_card_gain':
+          soundEngine.play('coin');
+          soundEngine.play('cardFlip');
+          if (pid) pushFloatingText(pid, '🎟️ +1 THẺ MIỄN TÙ!', 'good');
+          if (ev.text) pushToast(ev.text, 'info', 2800);
+          break;
         case 'jail_free':
           soundEngine.play('coin');
-          if (pid) pushFloatingText(pid, 'RA TÙ!', 'good');
+          if (ev.cardUsed) {
+            if (pid) pushFloatingText(pid, '🎟️ -1 THẺ MIỄN TÙ • RA TÙ!', 'good');
+            if (ev.text) pushToast(ev.text, 'info', 2800);
+          } else if (pid) {
+            pushFloatingText(pid, 'RA TÙ!', 'good');
+          }
           break;
         case 'bid':
           soundEngine.play('bid');
@@ -643,6 +654,7 @@ export function App() {
     passAndPlay,
     playSpecialSfx,
     pushFloatingText,
+    pushToast,
     triggerDiceRollAnim,
   ]);
 
@@ -1183,6 +1195,14 @@ export function App() {
                       </div>
 
                       <div className="mp-pcard__flags">
+                        {(p.jailCards?.length ?? 0) > 0 && !p.bankrupt && (
+                          <span
+                            className="mp-pcard__flag mp-pcard__flag--jailcard mp-num"
+                            title={`Đang giữ ${p.jailCards.length} Thẻ Miễn Tù`}
+                          >
+                            🎟️ {p.jailCards.length}
+                          </span>
+                        )}
                         {p.atAirport && !p.bankrupt && !p.inJail && (
                           <span
                             className="mp-pcard__flag mp-pcard__flag--airport"

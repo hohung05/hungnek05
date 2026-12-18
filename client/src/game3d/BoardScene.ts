@@ -71,6 +71,27 @@ export interface ScreenPoint {
   y: number;
 }
 
+export type TileAnchorMode = 'outer' | 'center' | 'beam';
+
+export interface ProjectedAnchor {
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
+export interface FrameProjectionHelpers {
+  projectPlayer: (playerId: string) => ScreenPoint | null;
+  projectTileAnchor: (
+    tileIndex: number,
+    mode: TileAnchorMode
+  ) => ProjectedAnchor | null;
+  zoomRatio: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  focusX: number;
+  focusZ: number;
+}
+
 export interface BoardSceneOptions {
   container: HTMLElement;
   onSelectTile?: (tileIndex: number) => void;
@@ -85,9 +106,12 @@ export interface BoardSceneOptions {
   onSpecialSfx?: (kind: SpecialSfxKind) => void;
   onJailSlam?: (info: JailSlamInfo) => void;
   onCameraModeChange?: (mode: 'auto' | 'manual') => void;
+  onZoomChange?: (zoomed: boolean, zoomRatio: number) => void;
+  onSpotlightTileChange?: (tileIndex: number | null) => void;
   onAnimatingChange?: (animating: boolean) => void;
   onFrameProject?: (
-    projectPlayer: (playerId: string) => ScreenPoint | null
+    projectPlayer: (playerId: string) => ScreenPoint | null,
+    helpers: FrameProjectionHelpers
   ) => void;
   onDisplayTileChange?: (tileIndex: number) => void;
   onDraggingChange?: (dragging: boolean) => void;
@@ -113,8 +137,8 @@ const CAM_FWD_X = -Math.SQRT1_2;
 const CAM_FWD_Z = -Math.SQRT1_2;
 
 const IDLE_FACE_YAW = Math.PI / 4; // Face mascots toward camera while standing idle
-const OVERVIEW_MARGIN_PORTRAIT = 0.99;
-const OVERVIEW_MARGIN_WIDE = 1.04;
+const OVERVIEW_MARGIN_PORTRAIT = 0.94;
+const OVERVIEW_MARGIN_WIDE = 1.02;
 const INTRO_DURATION = 1.1;
 const TAP_MOVE_PX = 7;
 const DOUBLE_TAP_MS = 290;
@@ -376,6 +400,9 @@ export class BoardScene {
   private lastFestivalKey = '';
   private lastSelectHighlightKey = '';
   private lastSpotlightKey = '';
+  private activeSpotlightTile: number | null = null;
+  private lastReportedZoomed = false;
+  private readonly frameHelpers: FrameProjectionHelpers;
 
   private rafId = 0;
   private lastFrameMs = 0;
@@ -489,6 +516,15 @@ export class BoardScene {
     dom.addEventListener('webglcontextlost', this.handleContextLost, false);
 
     // Apply initial camera transform & start loop
+    this.frameHelpers = {
+      projectPlayer: this.getPlayerScreenPos,
+      projectTileAnchor: this.projectTileAnchor,
+      zoomRatio: 1,
+      viewportWidth: this.width,
+      viewportHeight: this.height,
+      focusX: 0,
+      focusZ: 0,
+    };
     this.applyCameraTransform();
     this.lastFrameMs = performance.now();
     this.rafId = window.requestAnimationFrame(this.animate);
@@ -831,6 +867,43 @@ export class BoardScene {
     return this.autoFollow;
   }
 
+  public getZoomRatio(): number {
+    const dist = Math.max(10, this.curDist - this.zoomPulse);
+    return dist > 0 ? this.overviewDist / dist : 1;
+  }
+
+  public isZoomedIn(): boolean {
+    return this.getZoomRatio() >= 1.32;
+  }
+
+  public getActiveSpotlightTile(): number | null {
+    return this.activeSpotlightTile;
+  }
+
+  public toggleQuickZoom(): boolean {
+    this.clearTimer(this.followReturnTimer);
+    this.followReturnTimer = null;
+    const currentlyZoomed =
+      this.getZoomRatio() >= 1.24 ||
+      (this.mode === 'manual' && this.goalDist < this.overviewDist * 0.84);
+    if (currentlyZoomed) {
+      this.resetCamera();
+      return false;
+    }
+
+    const current = this.latestGame?.players[this.latestGame.currentPlayerIndex];
+    const focusTile =
+      this.selectedTile ??
+      (current && !current.bankrupt
+        ? (this.displayTileByPlayer.get(current.id) ?? current.position)
+        : 0);
+    const l = getTileLayout(focusTile);
+    this.goalTarget.set(l.x * 0.78, 0.12, l.z * 0.78);
+    this.clampGoalTarget();
+    this.applyManualZoom(this.overviewDist / 1.65, true);
+    return true;
+  }
+
   public getPlayerScreenPos = (playerId: string): ScreenPoint | null => {
     const rig = this.rigs.get(playerId);
     if (!rig || !rig.group.visible) return null;
@@ -841,6 +914,32 @@ export class BoardScene {
       x: (this.projVec.x * 0.5 + 0.5) * this.width,
       y: (-this.projVec.y * 0.5 + 0.5) * this.height,
     };
+  };
+
+  public projectTileAnchor = (
+    tileIndex: number,
+    mode: TileAnchorMode
+  ): ProjectedAnchor | null => {
+    const layout = getTileLayout(tileIndex);
+    if (mode === 'outer') {
+      const outX = -layout.inward.x;
+      const outZ = -layout.inward.z;
+      this.projVec.set(layout.x + outX * 0.56, 0.28, layout.z + outZ * 0.56);
+    } else if (mode === 'center') {
+      this.projVec.set(layout.x, 1.05, layout.z);
+    } else {
+      this.projVec.set(layout.x, 2.45, layout.z);
+    }
+    this.projVec.project(this.camera);
+    if (this.projVec.z < -1 || this.projVec.z > 1) return null;
+    const x = (this.projVec.x * 0.5 + 0.5) * this.width;
+    const y = (-this.projVec.y * 0.5 + 0.5) * this.height;
+    const visible =
+      x >= -24 &&
+      x <= this.width + 24 &&
+      y >= -24 &&
+      y <= this.height + 24;
+    return { x, y, visible };
   };
 
   public getCenterScreenPos(): ScreenPoint {
@@ -1175,6 +1274,11 @@ export class BoardScene {
           spotIdx = curIdx;
         }
       }
+    }
+
+    if (spotIdx !== this.activeSpotlightTile) {
+      this.activeSpotlightTile = spotIdx;
+      this.opts.onSpotlightTileChange?.(spotIdx);
     }
 
     if (spotIdx === null) {
@@ -1595,7 +1699,6 @@ export class BoardScene {
 
   private getOverviewPitch(): number {
     const aspect = this.width / Math.max(1, this.height);
-    if (aspect < 0.52) return 0.91;
     if (aspect < 0.78) return CAMERA_DEFAULTS.overviewPitch;
     return 0.82;
   }
@@ -1952,7 +2055,7 @@ export class BoardScene {
       this.goalTarget.set(0, 0.1, 0);
     }
     this.clampGoalTarget();
-    this.applyManualZoom(this.overviewDist * 0.52);
+    this.applyManualZoom(this.overviewDist * 0.52, true);
   }
 
   private handleWheel = (e: WheelEvent): void => {
@@ -1963,14 +2066,16 @@ export class BoardScene {
     this.applyManualZoom((this.mode === 'manual' ? this.goalDist : this.curDist) * factor);
   };
 
-  private applyManualZoom(nextDist: number): void {
+  private applyManualZoom(nextDist: number, preserveGoalTarget = false): void {
     const minDist = this.overviewDist * 0.34;
     const maxDist = this.overviewDist * 1.24;
     this.goalDist = clamp(nextDist, minDist, maxDist);
     const t = (this.goalDist - minDist) / Math.max(0.01, maxDist - minDist);
     this.goalPitch = THREE.MathUtils.lerp(0.56, this.getOverviewPitch(), t);
     if (this.mode !== 'manual') {
-      this.goalTarget.copy(this.curTarget);
+      if (!preserveGoalTarget) {
+        this.goalTarget.copy(this.curTarget);
+      }
       this.setCameraMode('manual');
     }
   }
@@ -2022,9 +2127,23 @@ export class BoardScene {
     this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
 
+    const zoomRatio = this.getZoomRatio();
+    const nextZoomed = this.lastReportedZoomed
+      ? zoomRatio > 1.16
+      : zoomRatio >= 1.24;
+    if (nextZoomed !== this.lastReportedZoomed) {
+      this.lastReportedZoomed = nextZoomed;
+      this.opts.onZoomChange?.(nextZoomed, zoomRatio);
+    }
+
     if (this.opts.onFrameProject) {
       this.camera.updateMatrixWorld();
-      this.opts.onFrameProject(this.getPlayerScreenPos);
+      this.frameHelpers.zoomRatio = zoomRatio;
+      this.frameHelpers.viewportWidth = this.width;
+      this.frameHelpers.viewportHeight = this.height;
+      this.frameHelpers.focusX = this.curTarget.x;
+      this.frameHelpers.focusZ = this.curTarget.z;
+      this.opts.onFrameProject(this.getPlayerScreenPos, this.frameHelpers);
     }
   };
 }
