@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ArrowLeftRight, Briefcase, Grid2x2, ScrollText, Share2, WifiOff } from 'lucide-react';
+import { ArrowLeftRight, Bot, Briefcase, Grid2x2, ScrollText, Share2, WifiOff } from 'lucide-react';
 import type {
   AvatarConfig,
   ChatMessage,
@@ -35,6 +35,7 @@ import { LobbyScreen } from './components/LobbyScreen';
 import { RoomShareModal } from './components/RoomShareModal';
 import { PortfolioSheet } from './components/PortfolioSheet';
 import { TradeSheet } from './components/TradeSheet';
+import { SaleOfferModal } from './components/SaleOfferModal';
 import { LogAndRulesSheet } from './components/LogAndRulesSheet';
 import { GameBoard } from './components/GameBoard';
 import { ActionDock } from './components/ActionDock';
@@ -178,6 +179,12 @@ function fmtMoney(amount: number): string {
   return amount.toLocaleString('en-US');
 }
 
+function getHousesLabelShort(houses: number): string {
+  if (houses === 5) return '1 KS';
+  if (houses > 0) return `${houses} Nhà`;
+  return 'Đất nền';
+}
+
 function getPlayerGroupDots(game: GameState, playerId: string): Array<{ group: TileGroup; full: boolean }> {
   const dots: Array<{ group: TileGroup; full: boolean }> = [];
   for (const g of ALL_GROUP_KEYS) {
@@ -214,6 +221,8 @@ export function App() {
   const [activeTab, setActiveTab] = useState<SheetTab>('board');
   const [portfolioTargetId, setPortfolioTargetId] = useState<string | null>(null);
   const [selectedTile, setSelectedTile] = useState<number | null>(null);
+  const [saleOfferOpen, setSaleOfferOpen] = useState(false);
+  const [saleOfferTile, setSaleOfferTile] = useState<number | null>(null);
 
   const [chats, setChats] = useState<ChatMessage[]>([]);
   const [unreadChat, setUnreadChat] = useState(false);
@@ -222,6 +231,7 @@ export function App() {
   const [floatingTexts, setFloatingTexts] = useState<FloatingTextItem[]>([]);
   const [diceRolling, setDiceRolling] = useState(false);
   const [boardAnimating, setBoardAnimating] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const transportRef = useRef<GameTransport | null>(null);
   const activeTabRef = useRef<SheetTab>('board');
@@ -230,6 +240,8 @@ export function App() {
   const diceTimerRef = useRef<number | null>(null);
   const lastPassTurnIdRef = useRef<string | null>(null);
   const roomRef = useRef<RoomState | null>(null);
+  const lastSpecialSfxAtRef = useRef<Record<string, number>>({});
+  const lastTickSecondRef = useRef<number | null>(null);
 
   activeTabRef.current = activeTab;
   roomRef.current = room;
@@ -263,19 +275,34 @@ export function App() {
     setBoardAnimating(false);
   }, []);
 
-  const triggerDiceRollAnim = useCallback(() => {
-    setDiceRolling(true);
-    soundEngine.play('diceShake');
+  const playSpecialSfx = useCallback(
+    (kind: 'airportFly' | 'festivalHost' | 'jailSlam' | 'upgrade') => {
+      const now = Date.now();
+      const prev = lastSpecialSfxAtRef.current[kind] ?? 0;
+      if (now - prev < 650) return;
+      lastSpecialSfxAtRef.current[kind] = now;
+      soundEngine.play(kind);
+    },
+    []
+  );
+
+  const armAnimSafetyTimer = useCallback(() => {
     if (diceTimerRef.current !== null) {
       window.clearTimeout(diceTimerRef.current);
     }
-    // Safety fallback if 3D WebGL scene doesn't invoke onAnimatingChange(false)
+    // 8000ms safety fallback so slow software GPUs never pop up modals mid-hop
     diceTimerRef.current = window.setTimeout(() => {
       setDiceRolling(false);
       setBoardAnimating(false);
       diceTimerRef.current = null;
-    }, 4500);
+    }, 8000);
   }, []);
+
+  const triggerDiceRollAnim = useCallback(() => {
+    setDiceRolling(true);
+    soundEngine.play('diceShake');
+    armAnimSafetyTimer();
+  }, [armAnimSafetyTimer]);
 
   const disposeTransport = useCallback(() => {
     if (transportRef.current) {
@@ -306,9 +333,17 @@ export function App() {
                 nextState.game.lastMove.id !== lastMoveIdRef.current &&
                 nextState.game.lastMove.reason === 'roll'
             );
+            const hasAirportMove = Boolean(
+              nextSeq >= prevSeq &&
+                nextState.game.lastMove &&
+                nextState.game.lastMove.id !== lastMoveIdRef.current &&
+                nextState.game.lastMove.reason === 'airport'
+            );
             if (hasRollEv || hasRollMove) {
               // Batch with setRoom to avoid a 1-frame popup flash before effects run
               setDiceRolling(true);
+            } else if (hasAirportMove) {
+              setBoardAnimating(true);
             }
           }
           setRoom(nextState);
@@ -321,6 +356,8 @@ export function App() {
             setUnreadChat(false);
             setActiveTab('board');
             setSelectedTile(null);
+            setSaleOfferOpen(false);
+            setSaleOfferTile(null);
             setShareOpen(false);
             clearAnimState();
             lastEventSeqRef.current = null;
@@ -462,10 +499,13 @@ export function App() {
     }
 
     let shouldRollAnim = false;
+    let shouldFlightAnim = false;
     if (game.lastMove && game.lastMove.id !== lastMoveIdRef.current) {
       lastMoveIdRef.current = game.lastMove.id;
       if (game.lastMove.reason === 'roll') {
         shouldRollAnim = true;
+      } else if (game.lastMove.reason === 'airport') {
+        shouldFlightAnim = true;
       }
     }
 
@@ -479,6 +519,9 @@ export function App() {
     }
     if (shouldRollAnim) {
       triggerDiceRollAnim();
+    } else if (shouldFlightAnim) {
+      setBoardAnimating(true);
+      armAnimSafetyTimer();
     }
     if (events.length === 0) return;
 
@@ -525,24 +568,39 @@ export function App() {
           soundEngine.play('cardFlip');
           break;
         case 'build':
-          soundEngine.play('build');
+          playSpecialSfx('upgrade');
           if (pid && amt > 0) pushFloatingText(pid, `-$${fmtMoney(amt)}`, 'info');
           break;
         case 'sell':
           soundEngine.play('sell');
           if (pid && amt > 0) pushFloatingText(pid, `+$${fmtMoney(amt)}`, 'good');
           break;
-        case 'mortgage':
+        case 'airport_ready':
           soundEngine.play('coin');
-          if (pid && amt > 0) pushFloatingText(pid, `+$${fmtMoney(amt)}`, 'good');
+          if (pid) pushFloatingText(pid, '✈️ SÂN BAY!', 'info');
           break;
-        case 'unmortgage':
-          soundEngine.play('pay');
+        case 'airport_fly':
+          playSpecialSfx('airportFly');
+          if (pid) pushFloatingText(pid, '✈️ CẤT CÁNH!', 'info');
+          break;
+        case 'festival':
+          playSpecialSfx('festivalHost');
+          if (pid) pushFloatingText(pid, `🏆 ×${amt || 2}!`, 'good');
+          break;
+        case 'sale_offer':
+          soundEngine.play('saleOffer');
+          break;
+        case 'sale_accept':
+          soundEngine.play('tradeAccept');
           if (pid && amt > 0) pushFloatingText(pid, `-$${fmtMoney(amt)}`, 'bad');
+          if (ev.targetPlayerId && amt > 0) pushFloatingText(ev.targetPlayerId, `+$${fmtMoney(amt)}`, 'good');
+          break;
+        case 'autoplay':
+          soundEngine.play('autoPlay');
           break;
         case 'jail':
-          soundEngine.play('jail');
-          if (pid) pushFloatingText(pid, 'VÀO TÙ!', 'bad');
+          playSpecialSfx('jailSlam');
+          if (pid) pushFloatingText(pid, '🚔 VÀO TÙ!', 'bad');
           break;
         case 'jail_free':
           soundEngine.play('coin');
@@ -577,7 +635,16 @@ export function App() {
           break;
       }
     }
-  }, [clearAnimState, game, myPlayerId, passAndPlay, pushFloatingText, triggerDiceRollAnim]);
+  }, [
+    armAnimSafetyTimer,
+    clearAnimState,
+    game,
+    myPlayerId,
+    passAndPlay,
+    playSpecialSfx,
+    pushFloatingText,
+    triggerDiceRollAnim,
+  ]);
 
   // Determine current turn & effective player for Pass & Play
   const currentTurnPlayer = useMemo(() => {
@@ -721,6 +788,8 @@ export function App() {
     setUnreadChat(false);
     setActiveTab('board');
     setSelectedTile(null);
+    setSaleOfferOpen(false);
+    setSaleOfferTile(null);
     setShareOpen(false);
     setHomeError(null);
     clearAnimState();
@@ -760,24 +829,26 @@ export function App() {
     []
   );
 
-  const handleAnimatingChange = useCallback((animating: boolean) => {
-    setBoardAnimating(animating);
-    if (!animating) {
-      if (diceTimerRef.current !== null) {
-        window.clearTimeout(diceTimerRef.current);
-        diceTimerRef.current = null;
-      }
-      setDiceRolling(false);
-    } else {
-      if (diceTimerRef.current !== null) {
-        window.clearTimeout(diceTimerRef.current);
-      }
-      diceTimerRef.current = window.setTimeout(() => {
+  const handleAnimatingChange = useCallback(
+    (animating: boolean) => {
+      setBoardAnimating(animating);
+      if (!animating) {
+        if (diceTimerRef.current !== null) {
+          window.clearTimeout(diceTimerRef.current);
+          diceTimerRef.current = null;
+        }
         setDiceRolling(false);
-        setBoardAnimating(false);
-        diceTimerRef.current = null;
-      }, 4500);
-    }
+      } else {
+        armAnimSafetyTimer();
+      }
+    },
+    [armAnimSafetyTimer]
+  );
+
+  const handleOpenSellOffer = useCallback((tileIndex?: number) => {
+    setSelectedTile(null);
+    setSaleOfferTile(typeof tileIndex === 'number' ? tileIndex : null);
+    setSaleOfferOpen(true);
   }, []);
 
   const isHost = Boolean(room && (room.hostId === myPlayerId || activeMode === 'local'));
@@ -787,11 +858,82 @@ export function App() {
       currentTurnPlayer.id === effectivePlayerId &&
       !currentTurnPlayer.isBot
   );
+  const effectivePlayer = useMemo(() => {
+    if (!game) return null;
+    return game.players.find((p) => p.id === effectivePlayerId) ?? null;
+  }, [game, effectivePlayerId]);
+
+  // Live 250ms tick while an action deadline is active
+  const actionDeadline = game?.actionDeadline ?? null;
+  const actionDurationMs = game?.actionDurationMs ?? null;
+  const actionActorId = game?.actionActorId ?? currentTurnPlayer?.id ?? null;
+
+  useEffect(() => {
+    if (!actionDeadline || game?.phase === 'finished') {
+      lastTickSecondRef.current = null;
+      return;
+    }
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 250);
+    return () => window.clearInterval(id);
+  }, [actionDeadline, game?.phase]);
+
+  // Subtle crisp clock tick once per second when <= 5s and it is MY turn
+  const liveNowMs = Math.max(nowMs, Date.now() - 250);
+  const maxTurnDurationMs = Math.max(
+    1000,
+    actionDurationMs ?? (game?.rules.turnSeconds || 25) * 1000
+  );
+  const maxTurnSec = Math.ceil(maxTurnDurationMs / 1000);
+  const actionRemainingMs =
+    actionDeadline !== null && game?.phase !== 'finished'
+      ? Math.max(0, actionDeadline - liveNowMs)
+      : null;
+  const actionRemainingSec =
+    actionRemainingMs !== null ? Math.min(maxTurnSec, Math.ceil(actionRemainingMs / 1000)) : null;
+  const isMyActionTimer = Boolean(
+    actionDeadline && actionActorId === effectivePlayerId && !effectivePlayer?.isBot
+  );
+
+  useEffect(() => {
+    if (
+      !isMyActionTimer ||
+      actionRemainingSec === null ||
+      actionRemainingSec <= 0 ||
+      actionRemainingSec > 5 ||
+      diceRolling ||
+      boardAnimating
+    ) {
+      if (actionRemainingSec === null || actionRemainingSec > 5) {
+        lastTickSecondRef.current = null;
+      }
+      return;
+    }
+    if (lastTickSecondRef.current !== actionRemainingSec) {
+      lastTickSecondRef.current = actionRemainingSec;
+      soundEngine.play('timerTick', { step: actionRemainingSec });
+    }
+  }, [isMyActionTimer, actionRemainingSec, diceRolling, boardAnimating]);
 
   const incomingTrades = useMemo(() => {
     if (!game) return [];
     return (game.trades ?? []).filter((t) => t.toId === effectivePlayerId);
   }, [game, effectivePlayerId]);
+
+  const incomingSaleOffers = useMemo(() => {
+    if (!game || effectivePlayer?.bankrupt) return [];
+    return (game.saleOffers ?? []).filter(
+      (o) =>
+        o.sellerId !== effectivePlayerId &&
+        (o.buyerId === 'all' || o.buyerId === effectivePlayerId) &&
+        !(o.declinedBy ?? []).includes(effectivePlayerId)
+    );
+  }, [game, effectivePlayerId, effectivePlayer?.bankrupt]);
+
+  const tradeBadgeCount = incomingTrades.length + incomingSaleOffers.length;
+  const topIncomingSale = incomingSaleOffers[0] ?? null;
 
   const canAckCard = Boolean(
     game?.pendingCard &&
@@ -866,6 +1008,7 @@ export function App() {
               <GameBoard
                 game={game}
                 myPlayerId={effectivePlayerId}
+                isMyTurn={isMyTurn}
                 selectedTile={selectedTile}
                 onSelectTile={(idx) => {
                   if (TILES[idx]) {
@@ -873,6 +1016,8 @@ export function App() {
                     setSelectedTile(idx);
                   }
                 }}
+                onAction={handleAction}
+                onSpecialSfx={playSpecialSfx}
                 diceRolling={diceRolling}
                 activeEmotes={activeEmotes}
                 floatingTexts={floatingTexts}
@@ -910,7 +1055,33 @@ export function App() {
                   <span>🏨{game.bankHotels}</span>
                 </div>
 
-                <AudioControls compact />
+                <div className="mp-hud-right">
+                  {effectivePlayer && !effectivePlayer.isBot && !effectivePlayer.bankrupt && (
+                    <button
+                      type="button"
+                      className={`mp-hud-auto-btn ${effectivePlayer.autoPlay ? 'is-active' : ''}`}
+                      onClick={() => {
+                        soundEngine.play('click');
+                        handleAction(
+                          { type: 'SET_AUTOPLAY', enabled: !effectivePlayer.autoPlay },
+                          effectivePlayerId
+                        );
+                      }}
+                      title={
+                        effectivePlayer.autoPlay
+                          ? 'Đang bật Tự Động Chơi — Chạm để tắt'
+                          : 'Bật Tự Động Chơi (AI sẽ đi thay bạn)'
+                      }
+                      aria-label={
+                        effectivePlayer.autoPlay ? 'Tắt Tự Động Chơi' : 'Bật Tự Động Chơi'
+                      }
+                      aria-pressed={Boolean(effectivePlayer.autoPlay)}
+                    >
+                      <Bot size={15} strokeWidth={2.5} />
+                    </button>
+                  )}
+                  <AudioControls compact />
+                </div>
               </header>
 
               {/* Glossy ZingPlay-style Player Cards */}
@@ -937,13 +1108,33 @@ export function App() {
                   const isMe = p.id === effectivePlayerId;
                   const ring = getRingColor(p.avatar.ringColor);
                   const netWorth = getNetWorth(game, p.id);
+
+                  const showTimer = Boolean(
+                    actionDeadline !== null &&
+                      actionRemainingMs !== null &&
+                      actionRemainingSec !== null &&
+                      actionActorId === p.id &&
+                      !diceRolling &&
+                      !boardAnimating &&
+                      !p.bankrupt &&
+                      !p.isBot &&
+                      !p.autoPlay &&
+                      game.phase !== 'finished'
+                  );
+                  const timerPct =
+                    showTimer && actionRemainingMs !== null
+                      ? Math.max(0, Math.min(100, (actionRemainingMs / maxTurnDurationMs) * 100))
+                      : 0;
+                  const timerUrgent = showTimer && (actionRemainingSec ?? 99) <= 5;
+                  const timerWarn = !timerUrgent && showTimer && (actionRemainingSec ?? 99) <= 10;
+
                   return (
                     <button
                       key={p.id}
                       type="button"
                       className={`mp-pcard ${isTurn ? 'mp-pcard--turn' : ''} ${
                         p.bankrupt ? 'mp-pcard--bankrupt' : ''
-                      }`}
+                      } ${showTimer ? 'mp-pcard--has-timer' : ''}`}
                       style={{ '--p-ring': ring.hex } as CSSProperties}
                       onClick={() => {
                         soundEngine.play('click');
@@ -990,13 +1181,55 @@ export function App() {
                           ))}
                         </div>
                       </div>
-                      {p.bankrupt ? (
-                        <span className="mp-pcard__flag">PHÁ SẢN</span>
-                      ) : p.inJail ? (
-                        <span className="mp-pcard__flag mp-pcard__flag--jail">TÙ</span>
-                      ) : !p.connected && !p.isBot ? (
-                        <span className="mp-pcard__flag mp-pcard__flag--off">OFF</span>
-                      ) : null}
+
+                      <div className="mp-pcard__flags">
+                        {p.atAirport && !p.bankrupt && !p.inJail && (
+                          <span
+                            className="mp-pcard__flag mp-pcard__flag--airport"
+                            title="Đang ở Sân Bay — lượt sau được bay!"
+                          >
+                            ✈️
+                          </span>
+                        )}
+                        {p.autoPlay && !p.isBot && !p.bankrupt && (
+                          <span className="mp-pcard__flag mp-pcard__flag--auto">🤖 AUTO</span>
+                        )}
+                        {showTimer && actionRemainingSec !== null && (
+                          <span
+                            className={`mp-pcard__flag mp-pcard__flag--timer ${
+                              timerUrgent
+                                ? 'mp-pcard__flag--timer-urgent'
+                                : timerWarn
+                                  ? 'mp-pcard__flag--timer-warn'
+                                  : ''
+                            }`}
+                          >
+                            ⏱ {actionRemainingSec}s
+                          </span>
+                        )}
+                        {p.bankrupt ? (
+                          <span className="mp-pcard__flag">PHÁ SẢN</span>
+                        ) : p.inJail ? (
+                          <span className="mp-pcard__flag mp-pcard__flag--jail">TÙ</span>
+                        ) : !p.connected && !p.isBot ? (
+                          <span className="mp-pcard__flag mp-pcard__flag--off">OFF</span>
+                        ) : null}
+                      </div>
+
+                      {showTimer && (
+                        <div className="mp-pcard__timer-track" aria-hidden="true">
+                          <div
+                            className={`mp-pcard__timer-fill ${
+                              timerUrgent
+                                ? 'mp-pcard__timer-fill--urgent'
+                                : timerWarn
+                                  ? 'mp-pcard__timer-fill--warn'
+                                  : ''
+                            }`}
+                            style={{ width: `${timerPct}%` }}
+                          />
+                        </div>
+                      )}
                     </button>
                   );
                 })}
@@ -1012,6 +1245,83 @@ export function App() {
 
             {/* Floating Bottom HUD (z-index: 20) */}
             <div className="mp-bottom-hud">
+              {/* Floating Incoming Direct Sale Offer Banner */}
+              {topIncomingSale &&
+                activeTab !== 'trade' &&
+                game.phase !== 'finished' &&
+                (() => {
+                  const seller = game.players.find((p) => p.id === topIncomingSale.sellerId);
+                  const saleTile = TILES[topIncomingSale.tileIndex];
+                  const propHouses =
+                    game.properties[topIncomingSale.tileIndex]?.houses ??
+                    topIncomingSale.houses ??
+                    0;
+                  const canAffordSale = (effectivePlayer?.cash ?? 0) >= topIncomingSale.price;
+                  const saleBlocked = game.phase === 'auction';
+                  if (!saleTile) return null;
+                  return (
+                    <div className="mp-sale-banner" role="region" aria-label="Tin rao bán tài sản">
+                      <div className="mp-sale-banner__info">
+                        <div className="mp-sale-banner__title">
+                          <span
+                            className="mp-gdot"
+                            style={{
+                              background: saleTile.group ? GROUP_COLORS[saleTile.group] : '#aaa',
+                            }}
+                          />
+                          <span className="mp-truncate">
+                            🏷️ {seller?.name ?? 'Đối thủ'} bán {saleTile.name}
+                          </span>
+                        </div>
+                        <div className="mp-sale-banner__sub">
+                          <span>{getHousesLabelShort(propHouses)}</span>
+                          <span className="mp-sale-banner__price mp-num">
+                            ${fmtMoney(topIncomingSale.price)}
+                          </span>
+                          {incomingSaleOffers.length > 1 && (
+                            <span className="mp-sale-banner__more">
+                              +{incomingSaleOffers.length - 1} khác
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="mp-sale-banner__actions">
+                        <button
+                          type="button"
+                          className="mp-sale-banner__buy mp-num"
+                          disabled={!canAffordSale || saleBlocked}
+                          title={
+                            !canAffordSale
+                              ? `Cần $${fmtMoney(topIncomingSale.price)} (bạn có $${fmtMoney(effectivePlayer?.cash ?? 0)})`
+                              : `Mua ngay ${saleTile.name} giá $${fmtMoney(topIncomingSale.price)}`
+                          }
+                          onClick={() => {
+                            handleAction(
+                              { type: 'BUY_SALE_OFFER', offerId: topIncomingSale.id },
+                              effectivePlayerId
+                            );
+                          }}
+                        >
+                          MUA ${fmtMoney(topIncomingSale.price)}
+                        </button>
+                        <button
+                          type="button"
+                          className="mp-sale-banner__skip"
+                          onClick={() => {
+                            soundEngine.play('click');
+                            handleAction(
+                              { type: 'DECLINE_SALE_OFFER', offerId: topIncomingSale.id },
+                              effectivePlayerId
+                            );
+                          }}
+                        >
+                          Bỏ qua
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
               {/* Pulsing Incoming Trade banner */}
               {incomingTrades.length > 0 && activeTab !== 'trade' && (
                 <button
@@ -1038,6 +1348,7 @@ export function App() {
                   passAndPlay={passAndPlay}
                   diceRolling={diceRolling}
                   diceAnimating={diceRolling || boardAnimating}
+                  nowMs={nowMs}
                   onAction={handleAction}
                   onInspectTile={(idx) => {
                     soundEngine.play('tileTap');
@@ -1052,6 +1363,7 @@ export function App() {
                     soundEngine.play('click');
                     setActiveTab('trade');
                   }}
+                  onOpenSellOffer={handleOpenSellOffer}
                   onSendEmote={handleSendEmote}
                 />
               </div>
@@ -1091,8 +1403,8 @@ export function App() {
                 >
                   <ArrowLeftRight size={19} strokeWidth={2.4} />
                   <span>Giao dịch</span>
-                  {incomingTrades.length > 0 && (
-                    <span className="mp-nav-badge mp-num">{incomingTrades.length}</span>
+                  {tradeBadgeCount > 0 && (
+                    <span className="mp-nav-badge mp-num">{tradeBadgeCount}</span>
                   )}
                 </button>
                 <button
@@ -1119,6 +1431,7 @@ export function App() {
               initialPlayerId={portfolioTargetId}
               onClose={() => setActiveTab('board')}
               onSelectTile={(idx) => setSelectedTile(idx)}
+              onOpenSellOffer={handleOpenSellOffer}
               onAction={handleAction}
             />
 
@@ -1127,7 +1440,25 @@ export function App() {
               game={game}
               myPlayerId={effectivePlayerId}
               onClose={() => setActiveTab('board')}
+              onOpenSellOffer={handleOpenSellOffer}
               onAction={handleAction}
+            />
+
+            <SaleOfferModal
+              open={saleOfferOpen}
+              game={game}
+              sellerId={effectivePlayerId}
+              initialTileIndex={saleOfferTile}
+              onSubmit={({ tileIndex, buyerId, price }) => {
+                handleAction(
+                  { type: 'CREATE_SALE_OFFER', tileIndex, buyerId, price },
+                  effectivePlayerId
+                );
+              }}
+              onClose={() => {
+                setSaleOfferOpen(false);
+                setSaleOfferTile(null);
+              }}
             />
 
             <LogAndRulesSheet
@@ -1147,6 +1478,7 @@ export function App() {
               myPlayerId={effectivePlayerId}
               isMyTurn={isMyTurn}
               onClose={() => setSelectedTile(null)}
+              onOpenSellOffer={handleOpenSellOffer}
               onAction={(action) => handleAction(action, effectivePlayerId)}
             />
 

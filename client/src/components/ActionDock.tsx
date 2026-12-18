@@ -1,28 +1,39 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  ArrowRight,
   Banknote,
+  Bot,
   Building2,
   CheckCircle2,
+  Clock,
+  Dices,
   Droplets,
   Gavel,
+  Hammer,
+  Home,
   Info,
   KeyRound,
+  Plane,
   Skull,
   Sparkles,
   TrainFront,
-  Wallet,
+  Trophy,
   Zap,
 } from 'lucide-react';
 import {
+  AIRPORT_INDEX,
+  FESTIVAL_INDEX,
   GROUP_COLORS,
   GROUP_NAMES,
   JAIL_FINE,
   RAILROAD_RENTS,
   TILES,
   UTILITY_MULTIPLIERS,
+  isOwnable,
 } from '@shared/boardData.js';
+import { canBuildOn, getEffectiveRent } from '@shared/engine.js';
 import type { GameAction, GameState, PlayerState, TileDef } from '@shared/types';
 import MascotAvatar from './MascotAvatar';
 import '../styles/board.css';
@@ -39,22 +50,38 @@ export interface ActionDockProps {
   onOpenPortfolio: () => void;
   onOpenTrade: () => void;
   onSendEmote: (emote: string) => void;
+  onOpenSellOffer?: (tileIndex?: number) => void;
+  nowMs?: number;
 }
 
 const QUICK_EMOTES = ['😂', '😭', '🔥', '💸', '🎉', '😈'];
 const LIGHT_HEADER_GROUPS = new Set(['lightblue', 'yellow']);
 
+type AirportFilter = 'unowned' | 'mine' | 'all';
+
 function fmt(amount: number | undefined): string {
   return `$${Math.round(amount ?? 0).toLocaleString('en-US')}`;
+}
+
+function getTierLabel(houses: number): string {
+  if (houses <= 0) return 'Đất nền';
+  if (houses >= 5) return 'Khách sạn 🏨';
+  return `${houses} Nhà 🏠`;
 }
 
 function getWaitingMessage(game: GameState, current: PlayerState | undefined): string {
   const tile = current ? TILES[current.position] : undefined;
   switch (game.phase) {
     case 'pre_roll':
-      return current?.inJail ? 'Đang tìm cách ra tù...' : 'Đang chuẩn bị tung xúc xắc...';
+      return current?.inJail ? 'Đang tìm cách thoát Trại Giam...' : 'Đang chuẩn bị tung xúc xắc...';
+    case 'airport_select':
+      return 'Đang chọn điểm đến từ Sân Bay ✈️...';
+    case 'festival_select':
+      return 'Đang chọn ô tổ chức Giải Đấu 🏆...';
     case 'buy_or_auction':
       return tile ? `Đang cân nhắc mua ${tile.name}...` : 'Đang chọn mua hoặc đấu giá...';
+    case 'upgrade_prompt':
+      return tile ? `Đang cân nhắc nâng cấp ${tile.name}...` : 'Đang cân nhắc nâng cấp nhà...';
     case 'utility_roll':
       return 'Đang tung xúc xắc tính tiền thuê 10×...';
     case 'card_reveal': {
@@ -125,6 +152,7 @@ function BuyPopupCard({
   onAuction: () => void;
 }) {
   const price = tile.price ?? 0;
+  const bankSell = Math.floor(price / 2);
   const swatch = tile.group ? GROUP_COLORS[tile.group] : '#4A4E69';
   const isLightHeader = Boolean(tile.group && LIGHT_HEADER_GROUPS.has(tile.group));
   const groupLabel = tile.group ? GROUP_NAMES[tile.group] : '';
@@ -135,7 +163,7 @@ function BuyPopupCard({
       <button
         type="button"
         className={`mpb-buy-header ${isLightHeader ? 'is-light' : ''}`}
-        style={{ '--mpb-swatch': swatch } as React.CSSProperties}
+        style={{ '--mpb-swatch': swatch } as CSSProperties}
         onClick={onInspect}
         aria-label={`Xem chi tiết sổ đỏ ${tile.name}`}
       >
@@ -179,7 +207,7 @@ function BuyPopupCard({
                 Xây: <strong className="mp-num">{fmt(tile.houseCost)}</strong>
               </span>
               <span className="mpb-buy-meta-chip">
-                Cầm: <strong className="mp-num">{fmt(tile.mortgage)}</strong>
+                Bán NH: <strong className="mp-num">{fmt(bankSell)}</strong>
               </span>
             </div>
           </>
@@ -200,11 +228,9 @@ function BuyPopupCard({
             </div>
             <div className="mpb-buy-meta-row">
               <span className="mpb-buy-meta-chip">
-                Thế chấp: <strong className="mp-num">{fmt(tile.mortgage)}</strong>
+                Bán NH: <strong className="mp-num">{fmt(bankSell)}</strong>
               </span>
-              <span className="mpb-buy-meta-chip">
-                Giá trị chuẩn Hasbro
-              </span>
+              <span className="mpb-buy-meta-chip">Giá trị chuẩn Hasbro</span>
             </div>
           </>
         )}
@@ -228,11 +254,9 @@ function BuyPopupCard({
             </div>
             <div className="mpb-buy-meta-row">
               <span className="mpb-buy-meta-chip">
-                Thế chấp: <strong className="mp-num">{fmt(tile.mortgage)}</strong>
+                Bán NH: <strong className="mp-num">{fmt(bankSell)}</strong>
               </span>
-              <span className="mpb-buy-meta-chip">
-                {tile.viLabel ?? 'Tiện Ích'}
-              </span>
+              <span className="mpb-buy-meta-chip">{tile.viLabel ?? 'Tiện Ích'}</span>
             </div>
           </>
         )}
@@ -261,7 +285,7 @@ function BuyPopupCard({
 
         {!canAfford && (
           <div className="mpb-hint-inline">
-            Thiếu {fmt(price - cash)} — bán/cầm đồ hoặc đưa ra đấu giá!
+            Thiếu {fmt(price - cash)} — bán nhà/tài sản hoặc đưa ra đấu giá!
           </div>
         )}
       </div>
@@ -281,10 +305,12 @@ export function ActionDock({
   onOpenPortfolio,
   onOpenTrade,
   onSendEmote,
+  nowMs,
 }: ActionDockProps) {
   const [confirmBankrupt, setConfirmBankrupt] = useState(false);
   const [selectedBidderId, setSelectedBidderId] = useState<string>(myPlayerId);
-  const [now, setNow] = useState(() => Date.now());
+  const [airportFilter, setAirportFilter] = useState<AirportFilter>('unowned');
+  const [internalNow, setInternalNow] = useState(() => Date.now());
 
   const currentPlayer = game.players[game.currentPlayerIndex];
   const me = game.players.find((p) => p.id === myPlayerId);
@@ -292,22 +318,27 @@ export function ActionDock({
   const pendingDebt = game.pendingDebt;
   const isRolling = diceRolling || diceAnimating;
 
+  const hasLiveTimer = Boolean(
+    (game.phase === 'auction' && auction) ||
+      (game.actionDeadline && game.phase !== 'finished')
+  );
+
   useEffect(() => {
     setConfirmBankrupt(false);
   }, [game.phase, pendingDebt?.playerId, pendingDebt?.amount]);
 
   useEffect(() => {
-    if (game.phase !== 'auction' || !auction) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 100);
+    if (!hasLiveTimer) return;
+    setInternalNow(Date.now());
+    const id = window.setInterval(() => setInternalNow(Date.now()), 100);
     return () => window.clearInterval(id);
-  }, [game.phase, auction?.tileIndex, auction?.endsAt]);
+  }, [hasLiveTimer, game.actionDeadline, auction?.endsAt, auction?.tileIndex]);
 
   useEffect(() => {
     if (!passAndPlay || game.phase !== 'auction' || !auction) return;
     const passed = new Set(auction.passedIds);
     const eligible = game.players.filter(
-      (p) => !p.bankrupt && !p.isBot && !passed.has(p.id),
+      (p) => !p.bankrupt && !p.isBot && !passed.has(p.id)
     );
     const currentValid = eligible.some((p) => p.id === selectedBidderId);
     if (!currentValid || selectedBidderId === auction.highestBidderId) {
@@ -325,6 +356,135 @@ export function ActionDock({
     selectedBidderId,
   ]);
 
+  const now = typeof nowMs === 'number' && Number.isFinite(nowMs) ? Math.max(nowMs, internalNow) : internalNow;
+
+  // Compute sorted airport destinations & owned festival tiles
+  const airportDestinations = useMemo(() => {
+    if (game.phase !== 'airport_select' || !currentPlayer) return [];
+    const list: Array<{
+      tile: TileDef;
+      passesGo: boolean;
+      ownerId: string | null;
+      isMine: boolean;
+      isUnowned: boolean;
+    }> = [];
+    for (let i = 0; i < TILES.length; i++) {
+      if (i === AIRPORT_INDEX) continue;
+      const tile = TILES[i];
+      const prop = game.properties[i];
+      const ownerId = prop?.ownerId ?? null;
+      const ownable = isOwnable(tile);
+      const isUnowned = ownable && !ownerId;
+      const isMine = ownable && ownerId === currentPlayer.id;
+      if (airportFilter === 'unowned' && !isUnowned) continue;
+      if (airportFilter === 'mine' && !isMine) continue;
+      list.push({
+        tile,
+        passesGo: i < AIRPORT_INDEX,
+        ownerId,
+        isMine,
+        isUnowned,
+      });
+    }
+    if (airportFilter === 'unowned') {
+      list.sort((a, b) => (b.tile.price ?? 0) - (a.tile.price ?? 0));
+    }
+    return list;
+  }, [game.phase, game.properties, currentPlayer, airportFilter]);
+
+  const festivalCandidates = useMemo(() => {
+    if (game.phase !== 'festival_select' || !currentPlayer) return [];
+    const nextMult = Math.min(5, (game.festivalHostCount ?? 0) + 2);
+    const items: Array<{
+      tile: TileDef;
+      houses: number;
+      baseRent: number;
+      boostedRent: number;
+      currentlyHosted: boolean;
+    }> = [];
+    for (const tile of TILES) {
+      if (!isOwnable(tile)) continue;
+      const prop = game.properties[tile.index];
+      if (!prop || prop.ownerId !== currentPlayer.id) continue;
+      const currentEff = getEffectiveRent(game, tile.index);
+      const oldFestMult =
+        game.festival && game.festival.tileIndex === tile.index
+          ? game.festival.multiplier
+          : 1;
+      const baseRent = Math.max(1, Math.round(currentEff / oldFestMult));
+      items.push({
+        tile,
+        houses: prop.houses ?? 0,
+        baseRent,
+        boostedRent: baseRent * nextMult,
+        currentlyHosted: Boolean(game.festival && game.festival.tileIndex === tile.index),
+      });
+    }
+    items.sort((a, b) => b.boostedRent - a.boostedRent || (b.tile.price ?? 0) - (a.tile.price ?? 0));
+    return items;
+  }, [game, currentPlayer]);
+
+  // Action Countdown Bar (perched cleanly at top of dock whenever active deadline exists)
+  const renderCountdownBar = () => {
+    if (
+      !game.actionDeadline ||
+      isRolling ||
+      game.phase === 'auction' ||
+      game.phase === 'finished'
+    ) {
+      return null;
+    }
+    const totalMs = Math.max(
+      1000,
+      game.actionDurationMs || (game.rules.turnSeconds || 25) * 1000
+    );
+    const remainingMs = Math.max(0, game.actionDeadline - now);
+    const secLeft = Math.ceil(remainingMs / 1000);
+    const pct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
+    const toneClass =
+      secLeft <= 5 ? 'is-urgent' : secLeft <= 10 ? 'is-warn' : '';
+    const actor = game.actionActorId
+      ? game.players.find((p) => p.id === game.actionActorId)
+      : currentPlayer;
+    const isActorMe = actor?.id === myPlayerId;
+
+    return (
+      <div
+        className={`mpb-turn-timer ${toneClass}`}
+        role="timer"
+        aria-label={`Còn ${secLeft} giây`}
+      >
+        <div className="mpb-turn-timer-head">
+          <span className="mpb-turn-timer-label">
+            <Clock size={12} strokeWidth={2.7} />
+            {isActorMe ? 'Lượt của bạn' : `${actor?.name ?? 'Người chơi'}`}
+          </span>
+          <span className="mpb-turn-timer-sec mp-num">⏱ {secLeft}s</span>
+        </div>
+        <div className="mpb-turn-timer-track" aria-hidden="true">
+          <div className="mpb-turn-timer-fill" style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+    );
+  };
+
+  // Auto-Play Active Banner (tap anywhere on pill to immediately take back control!)
+  const renderAutoPlayBanner = () => {
+    if (!me || me.isBot || !me.autoPlay || me.bankrupt || game.phase === 'finished') {
+      return null;
+    }
+    return (
+      <button
+        type="button"
+        className="mpb-autoplay-banner"
+        onClick={() => onAction({ type: 'SET_AUTOPLAY', enabled: false }, me.id)}
+      >
+        <Bot size={16} strokeWidth={2.6} />
+        <span>Đang tự động chơi — Chạm để điều khiển lại</span>
+      </button>
+    );
+  };
+
   const renderEmoteStrip = () => (
     <div className="mpb-emote-strip" role="group" aria-label="Biểu cảm nhanh">
       {QUICK_EMOTES.map((emote) => (
@@ -341,10 +501,16 @@ export function ActionDock({
     </div>
   );
 
-  const animStatusText = diceRolling ? 'Đang tung xúc xắc...' : 'Đang di chuyển...';
+  const animStatusText =
+    game.lastMove?.reason === 'airport'
+      ? 'Đang cất cánh ✈️...'
+      : diceRolling
+        ? 'Đang tung xúc xắc...'
+        : 'Đang di chuyển...';
 
   const renderAnimatingPill = (player: PlayerState | undefined) => (
     <div className="mpb-dock mpb-dock--center">
+      {renderAutoPlayBanner()}
       <div className="mpb-wait-pill">
         {player && (
           <MascotAvatar
@@ -369,7 +535,7 @@ export function ActionDock({
     const swatch = tile?.group ? GROUP_COLORS[tile.group] : '#4A4E69';
     const totalMs = Math.max(
       1000,
-      auction.durationMs || (game.rules.auctionSeconds || 12) * 1000,
+      auction.durationMs || (game.rules.auctionSeconds || 12) * 1000
     );
     const remainingMs = Math.max(0, auction.endsAt - now);
     const pct = Math.max(0, Math.min(100, (remainingMs / totalMs) * 100));
@@ -395,6 +561,7 @@ export function ActionDock({
 
     return (
       <div className="mpb-dock">
+        {renderAutoPlayBanner()}
         <div className="mpb-glass-panel mpb-glass-panel--auction">
           <div className="mpb-panel-head">
             <button
@@ -521,14 +688,14 @@ export function ActionDock({
     );
   }
 
-  // 2. DEBT — urgent resolution
+  // 2. DEBT — urgent cash resolution (bank sell / player sale offer)
   if (game.phase === 'debt' && pendingDebt) {
     if (isRolling) {
       return renderAnimatingPill(currentPlayer);
     }
     const debtor = game.players.find((p) => p.id === pendingDebt.playerId);
     const isDebtor = Boolean(
-      debtor && (debtor.id === myPlayerId || (passAndPlay && !debtor.isBot)),
+      debtor && (debtor.id === myPlayerId || (passAndPlay && !debtor.isBot))
     );
 
     if (isDebtor && debtor) {
@@ -536,6 +703,8 @@ export function ActionDock({
       const canPay = debtor.cash >= pendingDebt.amount;
       return (
         <div className="mpb-dock">
+          {renderAutoPlayBanner()}
+          {renderCountdownBar()}
           <div className="mpb-glass-panel mpb-glass-panel--debt">
             <div className="mpb-panel-head">
               <span className="mpb-debt-title">
@@ -573,7 +742,7 @@ export function ActionDock({
                   onClick={() =>
                     onAction(
                       { type: 'DECLARE_BANKRUPTCY' },
-                      passAndPlay ? debtor.id : undefined,
+                      passAndPlay ? debtor.id : undefined
                     )
                   }
                 >
@@ -586,26 +755,28 @@ export function ActionDock({
                 <button
                   type="button"
                   className="mpb-jbtn mpb-jbtn--gold mpb-jbtn--sm"
+                  style={{ flex: 1.15 }}
                   onClick={onOpenPortfolio}
                 >
-                  <Wallet size={14} strokeWidth={2.5} />
-                  Tài sản
+                  <Home size={14} strokeWidth={2.5} />
+                  Bán nhà / Rao bán
                 </button>
                 <button
                   type="button"
                   className="mpb-jbtn mpb-jbtn--mint mpb-jbtn--sm"
-                  style={{ flex: 1.2 }}
+                  style={{ flex: 1.05 }}
                   disabled={!canPay}
                   onClick={() =>
                     onAction({ type: 'PAY_DEBT' }, passAndPlay ? debtor.id : undefined)
                   }
                 >
+                  <Banknote size={14} strokeWidth={2.6} />
                   Trả {fmt(pendingDebt.amount)}
                 </button>
                 <button
                   type="button"
                   className="mpb-jbtn mpb-jbtn--coral mpb-jbtn--sm"
-                  style={{ flex: 0.85 }}
+                  style={{ flex: 0.78 }}
                   onClick={() => setConfirmBankrupt(true)}
                 >
                   Phá sản
@@ -619,6 +790,8 @@ export function ActionDock({
 
     return (
       <div className="mpb-dock mpb-dock--center">
+        {renderAutoPlayBanner()}
+        {renderCountdownBar()}
         <div className="mpb-wait-pill">
           {debtor && <MascotAvatar avatar={debtor.avatar} size={32} showRing mood="sad" />}
           <div className="mpb-wait-text">
@@ -633,56 +806,387 @@ export function ActionDock({
     );
   }
 
-  // 3. PRE-ROLL (my turn)
+  // 3. AIRPORT SELECT (my turn)
+  if (
+    game.phase === 'airport_select' &&
+    isMyTurn &&
+    currentPlayer &&
+    !currentPlayer.isBot
+  ) {
+    if (isRolling) {
+      return renderAnimatingPill(currentPlayer);
+    }
+    return (
+      <div className="mpb-dock">
+        {renderAutoPlayBanner()}
+        {renderCountdownBar()}
+        <div className="mpb-airport-card">
+          <div className="mpb-airport-head">
+            <div className="mpb-airport-title">
+              <Plane size={16} strokeWidth={2.7} />
+              <span>SÂN BAY — Chọn điểm đến!</span>
+            </div>
+            <button
+              type="button"
+              className="mpb-airport-roll-btn"
+              onClick={() => onAction({ type: 'ROLL_DICE' })}
+            >
+              <Dices size={13} strokeWidth={2.6} />
+              Tung thường
+            </button>
+          </div>
+
+          <div className="mpb-airport-hint">
+            Chạm trực tiếp bất kỳ ô nào trên bàn 3D để bay tới (qua GO +$200)!
+          </div>
+
+          <div className="mpb-airport-chips no-scrollbar">
+            <button
+              type="button"
+              className={`mpb-air-chip ${airportFilter === 'unowned' ? 'is-active' : ''}`}
+              onClick={() => setAirportFilter('unowned')}
+            >
+              Ô chưa có chủ
+            </button>
+            <button
+              type="button"
+              className="mpb-air-chip mpb-air-chip--gold"
+              onClick={() => onAction({ type: 'FLY_TO_TILE', tileIndex: FESTIVAL_INDEX })}
+            >
+              🏆 Giải Đấu #30
+            </button>
+            <button
+              type="button"
+              className="mpb-air-chip mpb-air-chip--mint"
+              onClick={() => onAction({ type: 'FLY_TO_TILE', tileIndex: 0 })}
+            >
+              🏁 GO +$200
+            </button>
+            <button
+              type="button"
+              className={`mpb-air-chip ${airportFilter === 'mine' ? 'is-active' : ''}`}
+              onClick={() => setAirportFilter('mine')}
+            >
+              Đất của tôi
+            </button>
+            <button
+              type="button"
+              className={`mpb-air-chip ${airportFilter === 'all' ? 'is-active' : ''}`}
+              onClick={() => setAirportFilter('all')}
+            >
+              Tất cả
+            </button>
+          </div>
+
+          <div className="mpb-dest-strip no-scrollbar" aria-label="Danh sách ô bay nhanh">
+            {airportDestinations.length === 0 ? (
+              <div className="mpb-dest-empty">
+                Không có ô phù hợp bộ lọc này — chọn &ldquo;Tất cả&rdquo; hoặc chạm thẳng lên bàn 3D!
+              </div>
+            ) : (
+              airportDestinations.map(({ tile, passesGo, isMine, isUnowned }) => {
+                const dot = tile.group ? GROUP_COLORS[tile.group] : '#38BDF8';
+                return (
+                  <button
+                    key={tile.index}
+                    type="button"
+                    className={`mpb-dest-pill ${isMine ? 'is-mine' : ''}`}
+                    onClick={() =>
+                      onAction({ type: 'FLY_TO_TILE', tileIndex: tile.index })
+                    }
+                  >
+                    <span className="mpb-dest-top">
+                      <span className="mpb-dest-dot" style={{ background: dot }} />
+                      <span className="mpb-dest-name">{tile.shortName || tile.name}</span>
+                      <span className="mpb-dest-idx mp-num">#{tile.index}</span>
+                    </span>
+                    <span className="mpb-dest-sub">
+                      {isUnowned && typeof tile.price === 'number'
+                        ? fmt(tile.price)
+                        : isMine
+                          ? 'Của bạn'
+                          : tile.viLabel || tile.name}
+                      {passesGo ? ' • +$200' : ''}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 4. FESTIVAL / TOURNAMENT SELECT (my turn)
+  if (
+    game.phase === 'festival_select' &&
+    isMyTurn &&
+    currentPlayer &&
+    !currentPlayer.isBot
+  ) {
+    if (isRolling) {
+      return renderAnimatingPill(currentPlayer);
+    }
+    const nextMult = Math.min(5, (game.festivalHostCount ?? 0) + 2);
+    return (
+      <div className="mpb-dock">
+        {renderAutoPlayBanner()}
+        {renderCountdownBar()}
+        <div className="mpb-festival-card">
+          <div className="mpb-festival-head">
+            <div className="mpb-festival-title">
+              <Trophy size={16} strokeWidth={2.7} />
+              <span>TỔ CHỨC GIẢI ĐẤU (×{nextMult})</span>
+            </div>
+            <button
+              type="button"
+              className="mpb-festival-skip-btn"
+              onClick={() => onAction({ type: 'SKIP_FESTIVAL' })}
+            >
+              Để sau
+            </button>
+          </div>
+
+          <div className="mpb-festival-hint">
+            Chọn 1 ô đất của bạn (chạm trên bàn 3D hoặc chọn nhanh) để tăng tiền thuê ×{nextMult}!
+          </div>
+
+          <div className="mpb-dest-strip no-scrollbar" aria-label="Ô đất của bạn">
+            {festivalCandidates.map(({ tile, houses, baseRent, boostedRent, currentlyHosted }) => {
+              const dot = tile.group ? GROUP_COLORS[tile.group] : '#F59E0B';
+              return (
+                <button
+                  key={tile.index}
+                  type="button"
+                  className={`mpb-fest-pill ${currentlyHosted ? 'is-hosted' : ''}`}
+                  onClick={() =>
+                    onAction({ type: 'SELECT_FESTIVAL_TILE', tileIndex: tile.index })
+                  }
+                >
+                  <span className="mpb-dest-top">
+                    <span className="mpb-dest-dot" style={{ background: dot }} />
+                    <span className="mpb-dest-name">{tile.shortName || tile.name}</span>
+                    {houses > 0 && (
+                      <span className="mpb-fest-houses">
+                        {houses === 5 ? '🏨' : `🏠${houses}`}
+                      </span>
+                    )}
+                  </span>
+                  <span className="mpb-fest-jump mp-num">
+                    <span>{fmt(baseRent)}</span>
+                    <ArrowRight size={11} strokeWidth={3} />
+                    <strong>{fmt(boostedRent)}</strong>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 5. HOUSE UPGRADE PROMPT (my turn — landed on own property!)
+  if (
+    game.phase === 'upgrade_prompt' &&
+    isMyTurn &&
+    currentPlayer &&
+    !currentPlayer.isBot
+  ) {
+    if (isRolling) {
+      return renderAnimatingPill(currentPlayer);
+    }
+    const tileIdx = game.pendingUpgradeTile ?? currentPlayer.position;
+    const tile = TILES[tileIdx];
+    const prop = tile ? game.properties[tile.index] : undefined;
+    if (tile && tile.type === 'property' && prop) {
+      const houses = prop.houses ?? 0;
+      const nextHouses = Math.min(5, houses + 1) as 0 | 1 | 2 | 3 | 4 | 5;
+      const curHouses = Math.max(0, Math.min(5, houses)) as 0 | 1 | 2 | 3 | 4 | 5;
+      const houseCost = tile.houseCost ?? 0;
+      const swatch = tile.group ? GROUP_COLORS[tile.group] : '#D97706';
+      const isLightHeader = Boolean(tile.group && LIGHT_HEADER_GROUPS.has(tile.group));
+      const festivalMult =
+        game.festival && game.festival.tileIndex === tile.index
+          ? game.festival.multiplier
+          : 1;
+      const currentRent = getEffectiveRent(game, tile.index);
+      const nextRent = (tile.rents?.[nextHouses] ?? 0) * festivalMult;
+      const buildCheck = canBuildOn(game, currentPlayer.id, tile.index);
+      const shortfall = Math.max(0, houseCost - currentPlayer.cash);
+
+      return (
+        <div className="mpb-dock">
+          {renderAutoPlayBanner()}
+          {renderCountdownBar()}
+          <div className="mpb-buy-pop mpb-upgrade-pop">
+            <button
+              type="button"
+              className={`mpb-buy-header ${isLightHeader ? 'is-light' : ''}`}
+              style={{ '--mpb-swatch': swatch } as CSSProperties}
+              onClick={() => onInspectTile(tile.index)}
+              aria-label={`Xem chi tiết ${tile.name}`}
+            >
+              <span className="mpb-buy-header-text">
+                <span className="mpb-buy-name">NÂNG CẤP NHÀ • {tile.name}</span>
+              </span>
+              <span className="mpb-buy-info-btn" aria-hidden="true">
+                <Info size={14} strokeWidth={2.7} />
+              </span>
+            </button>
+
+            <div className="mpb-buy-body">
+              <div className="mpb-upgrade-compare">
+                <div className="mpb-upgrade-stage">
+                  <div className="mpb-upgrade-stage-lbl">{getTierLabel(curHouses)}</div>
+                  <div className="mpb-upgrade-stage-icon">
+                    <TierHouseIcon level={curHouses} />
+                  </div>
+                  <div className="mpb-upgrade-stage-rent mp-num">{fmt(currentRent)}</div>
+                </div>
+
+                <div className="mpb-upgrade-arrow" aria-hidden="true">
+                  <ArrowRight size={20} strokeWidth={3} />
+                </div>
+
+                <div className="mpb-upgrade-stage is-next">
+                  <div className="mpb-upgrade-stage-lbl">{getTierLabel(nextHouses)}</div>
+                  <div className="mpb-upgrade-stage-icon">
+                    <TierHouseIcon level={nextHouses} />
+                  </div>
+                  <div className="mpb-upgrade-stage-rent mp-num">
+                    {fmt(nextRent)}
+                    {festivalMult > 1 && (
+                      <span className="mpb-upgrade-fest-tag">🏆×{festivalMult}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mpb-buy-meta-row">
+                <span className="mpb-buy-meta-chip">
+                  Kho NH: <strong className="mp-num">🏠{game.bankHouses} 🏨{game.bankHotels}</strong>
+                </span>
+                <span className="mpb-buy-meta-chip">
+                  Chi phí: <strong className="mp-num">{fmt(houseCost)}</strong>
+                </span>
+                <span className="mpb-buy-meta-chip">
+                  Tăng thêm: <strong className="mp-num">+{fmt(Math.max(0, nextRent - currentRent))}</strong>
+                </span>
+              </div>
+
+              <div className="mpb-buy-actions">
+                <button
+                  type="button"
+                  className="mpb-jbtn mpb-jbtn--gold mpb-jbtn--lg"
+                  style={{ flex: 1.45 }}
+                  disabled={!buildCheck.ok}
+                  title={buildCheck.reason}
+                  onClick={() => onAction({ type: 'UPGRADE_PROPERTY' })}
+                >
+                  <Hammer size={17} strokeWidth={2.7} />
+                  <span>NÂNG CẤP {fmt(houseCost)}</span>
+                </button>
+                <button
+                  type="button"
+                  className="mpb-jbtn mpb-jbtn--cream mpb-jbtn--lg"
+                  style={{ flex: 0.85 }}
+                  onClick={() => onAction({ type: 'SKIP_UPGRADE' })}
+                >
+                  <span>Để sau</span>
+                </button>
+              </div>
+
+              {!buildCheck.ok && (
+                <div className="mpb-hint-inline">
+                  {shortfall > 0
+                    ? `Thiếu ${fmt(shortfall)} để nâng cấp — nhấn "Để sau" hoặc bán tài sản!`
+                    : buildCheck.reason}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+  }
+
+  // 6. PRE-ROLL (my turn)
   if (game.phase === 'pre_roll' && isMyTurn && currentPlayer && !currentPlayer.isBot) {
     if (currentPlayer.inJail) {
       const hasJailCard = (currentPlayer.jailCards?.length ?? 0) > 0;
       const canPayFine = currentPlayer.cash >= JAIL_FINE;
+      const jailAttempt = Math.min(3, (currentPlayer.jailTurns ?? 0) + 1);
       return (
-        <div className="mpb-dock mpb-dock--center">
-          <div className="mpb-status-tag mpb-status-tag--jail">
-            Ở tù ({Math.min(3, (currentPlayer.jailTurns ?? 0) + 1)}/3)
-          </div>
-          <div className="mpb-orb-stage">
-            <button
-              type="button"
-              className="mpb-jbtn mpb-jbtn--gold mpb-jbtn--side"
-              disabled={!canPayFine || isRolling}
-              onClick={() => onAction({ type: 'PAY_JAIL_FINE' })}
-            >
-              <Banknote size={15} strokeWidth={2.6} />
-              <span>Nộp {fmt(JAIL_FINE)}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`mpb-roll-orb mpb-roll-orb--ruby mpb-roll-orb--jail ${
-                isRolling ? 'is-rolling' : ''
-              }`}
-              disabled={isRolling}
-              onClick={() => onAction({ type: 'ROLL_DICE' })}
-              aria-label="Đổ xúc xắc tìm đôi để ra tù"
-            >
-              <span className="mpb-roll-orb-halo" aria-hidden="true" />
-              <span className="mpb-roll-orb-gloss" aria-hidden="true" />
-              <span className="mpb-roll-orb-text mpb-roll-orb-text--sm">
-                {isRolling ? '•••' : 'ĐỔ ĐÔI'}
+        <div className="mpb-dock">
+          {renderAutoPlayBanner()}
+          {renderCountdownBar()}
+          <div className="mpb-prison-card">
+            <div className="mpb-prison-hazard">
+              <span>🚔 TRẠI GIAM • Lượt {jailAttempt}/3</span>
+              <span className="mpb-prison-siren-dots" aria-hidden="true">
+                <i className="is-red" />
+                <i className="is-blue" />
               </span>
-            </button>
+            </div>
 
-            {hasJailCard ? (
+            <div className="mpb-prison-body">
+              <div className="mpb-prison-mugshot">
+                <MascotAvatar avatar={currentPlayer.avatar} size={46} showRing mood="jail" />
+                <div className="mpb-mugshot-bars" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+              </div>
+
+              <div className="mpb-prison-info">
+                <div className="mpb-prison-name">{currentPlayer.name} đang bị giam</div>
+                <div className="mpb-prison-desc">
+                  {jailAttempt >= 3
+                    ? `Lượt cuối! Tung đôi hoặc đóng ${fmt(JAIL_FINE)} để ra tù.`
+                    : `Tung đôi để thoát miễn phí, hoặc đóng bảo lãnh ${fmt(JAIL_FINE)}.`}
+                </div>
+              </div>
+            </div>
+
+            <div className="mpb-prison-actions">
               <button
                 type="button"
-                className="mpb-jbtn mpb-jbtn--mint mpb-jbtn--side"
+                className="mpb-jbtn mpb-jbtn--coral mpb-jbtn--sm"
+                style={{ flex: 0.96 }}
                 disabled={isRolling}
-                onClick={() => onAction({ type: 'USE_JAIL_CARD' })}
+                onClick={() => onAction({ type: 'ROLL_DICE' })}
               >
-                <KeyRound size={15} strokeWidth={2.6} />
-                <span>Dùng thẻ</span>
+                <Dices size={14} strokeWidth={2.7} />
+                <span>{isRolling ? 'Tung...' : 'Tung Đôi'}</span>
               </button>
-            ) : (
-              <span className="mpb-orb-spacer" aria-hidden="true" />
-            )}
+
+              <button
+                type="button"
+                className="mpb-jbtn mpb-jbtn--gold mpb-jbtn--sm"
+                style={{ flex: 1.08 }}
+                disabled={!canPayFine || isRolling}
+                onClick={() => onAction({ type: 'PAY_JAIL_FINE' })}
+              >
+                <Banknote size={14} strokeWidth={2.6} />
+                <span>Bảo lãnh {fmt(JAIL_FINE)}</span>
+              </button>
+
+              {hasJailCard && (
+                <button
+                  type="button"
+                  className="mpb-jbtn mpb-jbtn--mint mpb-jbtn--sm"
+                  style={{ flex: 1.06 }}
+                  disabled={isRolling}
+                  onClick={() => onAction({ type: 'USE_JAIL_CARD' })}
+                >
+                  <KeyRound size={13} strokeWidth={2.6} />
+                  <span>Thẻ Miễn Tù</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       );
@@ -690,6 +1194,8 @@ export function ActionDock({
 
     return (
       <div className="mpb-dock mpb-dock--center">
+        {renderAutoPlayBanner()}
+        {renderCountdownBar()}
         <div className="mpb-orb-wrap">
           <button
             type="button"
@@ -714,7 +1220,7 @@ export function ActionDock({
     );
   }
 
-  // 4. BUY OR AUCTION (my turn)
+  // 7. BUY OR AUCTION (my turn)
   if (
     game.phase === 'buy_or_auction' &&
     isMyTurn &&
@@ -728,6 +1234,8 @@ export function ActionDock({
     if (tile) {
       return (
         <div className="mpb-dock">
+          {renderAutoPlayBanner()}
+          {renderCountdownBar()}
           <BuyPopupCard
             tile={tile}
             cash={currentPlayer.cash}
@@ -740,7 +1248,7 @@ export function ActionDock({
     }
   }
 
-  // 5. UTILITY ROLL (my turn)
+  // 8. UTILITY ROLL (my turn)
   if (
     game.phase === 'utility_roll' &&
     isMyTurn &&
@@ -752,6 +1260,8 @@ export function ActionDock({
     }
     return (
       <div className="mpb-dock mpb-dock--center">
+        {renderAutoPlayBanner()}
+        {renderCountdownBar()}
         <div className="mpb-status-tag mpb-status-tag--gold">
           <Zap size={12} strokeWidth={2.7} />
           TÍNH TIỀN THUÊ 10×
@@ -778,7 +1288,7 @@ export function ActionDock({
     );
   }
 
-  // 6. POST-ROLL (my turn)
+  // 9. POST-ROLL (my turn)
   if (game.phase === 'post_roll' && isMyTurn && currentPlayer && !currentPlayer.isBot) {
     if (isRolling) {
       return renderAnimatingPill(currentPlayer);
@@ -786,6 +1296,8 @@ export function ActionDock({
     const canAgain = Boolean(game.canRollAgain);
     return (
       <div className="mpb-dock mpb-dock--center">
+        {renderAutoPlayBanner()}
+        {renderCountdownBar()}
         {canAgain && (
           <div className="mpb-status-tag mpb-status-tag--gold">
             <Sparkles size={12} strokeWidth={2.7} />
@@ -844,9 +1356,11 @@ export function ActionDock({
     );
   }
 
-  // 7. WAITING / CARD REVEAL / BOT TURN
+  // 10. WAITING / CARD REVEAL / BOT TURN
   return (
     <div className="mpb-dock mpb-dock--center">
+      {renderAutoPlayBanner()}
+      {renderCountdownBar()}
       <div className="mpb-wait-pill">
         {currentPlayer && (
           <MascotAvatar
@@ -861,6 +1375,9 @@ export function ActionDock({
           <div className="mpb-wait-name">
             {currentPlayer?.name ?? 'Người chơi'}
             {currentPlayer?.isBot ? <span className="mpb-bot-chip">BOT</span> : null}
+            {!currentPlayer?.isBot && currentPlayer?.autoPlay ? (
+              <span className="mpb-bot-chip mpb-bot-chip--auto">AUTO</span>
+            ) : null}
           </div>
           <div className="mpb-wait-status">
             {isRolling ? animStatusText : getWaitingMessage(game, currentPlayer)}

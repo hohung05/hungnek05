@@ -14,13 +14,15 @@ import {
   applyAction,
   chooseBotAction,
   createInitialGameState,
+  refreshActionTimer,
   tickAuction,
+  tickTurnTimer,
 } from './engine.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const AUCTION_TICK_MS = 400;
-const BOT_DELAY_MS = 700;
-const BOT_AUCTION_DELAY_MS = 500;
+const TICK_MS = 400;
+const BOT_ACTION_DELAY_MS = 1350;
+const BOT_AUCTION_DELAY_MS = 1150;
 const MAX_NAME_LENGTH = 16;
 const MAX_CHAT_LENGTH = 200;
 
@@ -63,14 +65,23 @@ function sanitizeRules(partial, current = DEFAULT_RULES) {
     Number.isFinite(rawSec) && rawSec >= 3 && rawSec <= 60
       ? Math.round(rawSec)
       : current.auctionSeconds;
+  const rawTurnSec =
+    src.turnSeconds !== undefined
+      ? Number(src.turnSeconds)
+      : current.turnSeconds;
+  const turnSeconds =
+    Number.isFinite(rawTurnSec) && rawTurnSec >= 10 && rawTurnSec <= 60
+      ? Math.round(rawTurnSec)
+      : current.turnSeconds ?? DEFAULT_RULES.turnSeconds;
   return {
-    freeParkingPot:
-      src.freeParkingPot !== undefined
-        ? Boolean(src.freeParkingPot)
-        : current.freeParkingPot,
+    freeBuild:
+      src.freeBuild !== undefined
+        ? Boolean(src.freeBuild)
+        : current.freeBuild ?? DEFAULT_RULES.freeBuild,
     fastStart:
       src.fastStart !== undefined ? Boolean(src.fastStart) : current.fastStart,
     auctionSeconds,
+    turnSeconds,
   };
 }
 
@@ -110,8 +121,10 @@ export function createRoomController(options = {}) {
   let botSeq = 1;
   let msgSeq = 1;
   let destroyed = false;
+  let lastMoveSeenId = 0;
+  let nextBotActAt = 0;
   /** @type {ReturnType<typeof setInterval> | null} */
-  let auctionTimer = null;
+  let gameTimer = null;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let botTimer = null;
 
@@ -135,10 +148,10 @@ export function createRoomController(options = {}) {
     return structuredClone(state);
   }
 
-  function clearAuctionTimer() {
-    if (auctionTimer !== null) {
-      clearInterval(auctionTimer);
-      auctionTimer = null;
+  function clearGameTimer() {
+    if (gameTimer !== null) {
+      clearInterval(gameTimer);
+      gameTimer = null;
     }
   }
 
@@ -149,50 +162,90 @@ export function createRoomController(options = {}) {
     }
   }
 
+  function noteStateProgress(game, tNow, isAuctionAction = false) {
+    if (!game) return;
+    const move = game.lastMove;
+    if (move && move.id > lastMoveSeenId) {
+      lastMoveSeenId = move.id;
+      const moveWait =
+        move.reason === 'airport'
+          ? 2900
+          : Math.min(4000, 2100 + (move.steps?.length || 1) * 185);
+      nextBotActAt = Math.max(nextBotActAt, tNow + moveWait);
+    } else {
+      const stepWait = isAuctionAction
+        ? BOT_AUCTION_DELAY_MS
+        : BOT_ACTION_DELAY_MS;
+      nextBotActAt = Math.max(nextBotActAt, tNow + stepWait);
+    }
+  }
+
   function emitState() {
     if (destroyed || !onStateChange) return;
     onStateChange(snapshot());
   }
 
-  function syncAuctionTimer() {
+  function syncGameTimer() {
     if (
       destroyed ||
       state.status !== 'playing' ||
       !state.game ||
-      state.game.phase !== 'auction' ||
-      !state.game.auction
+      state.game.phase === 'finished'
     ) {
-      clearAuctionTimer();
+      clearGameTimer();
       return;
     }
-    if (auctionTimer !== null) return;
-    auctionTimer = setInterval(() => {
+    const needsAuctionTick =
+      state.game.phase === 'auction' && Boolean(state.game.auction);
+    const needsTurnTick = state.game.actionDeadline !== null;
+    if (!needsAuctionTick && !needsTurnTick) {
+      clearGameTimer();
+      return;
+    }
+    if (gameTimer !== null) return;
+    gameTimer = setInterval(() => {
       if (destroyed || state.status !== 'playing' || !state.game) {
-        clearAuctionTimer();
+        clearGameTimer();
         return;
       }
-      const res = tickAuction(state.game, now());
-      if (res.changed) {
-        state.game = res.state;
+      const tNow = now();
+      const auctionRes = tickAuction(state.game, tNow);
+      if (auctionRes.changed) {
+        state.game = auctionRes.state;
+        noteStateProgress(state.game, tNow, false);
         if (state.game.phase === 'finished') {
           state.status = 'finished';
         }
         emitState();
-        syncAuctionTimer();
+        syncGameTimer();
+        scheduleBot();
+        return;
+      }
+      const turnRes = tickTurnTimer(state.game, tNow);
+      if (turnRes.changed) {
+        state.game = turnRes.state;
+        noteStateProgress(state.game, tNow, false);
+        if (state.game.phase === 'finished') {
+          state.status = 'finished';
+        }
+        emitState();
+        syncGameTimer();
         scheduleBot();
       }
-    }, AUCTION_TICK_MS);
+    }, TICK_MS);
   }
 
   function findNextBotTask() {
     const game = state.game;
     if (!game || game.phase === 'finished') return null;
 
-    const bots = game.players.filter((p) => p.isBot && !p.bankrupt);
-    if (bots.length === 0) return null;
+    const autoActors = game.players.filter(
+      (p) => (p.isBot || p.autoPlay) && !p.bankrupt
+    );
+    if (autoActors.length === 0) return null;
 
-    // Prioritize debtor bot, then current turn bot, then any other bot (trades / auction)
-    const ordered = [...bots].sort((a, b) => {
+    // Prioritize debtor, then current turn actor, then any other actor (auction / saleOffers / trades)
+    const ordered = [...autoActors].sort((a, b) => {
       const aDebt = game.pendingDebt?.playerId === a.id ? 2 : 0;
       const bDebt = game.pendingDebt?.playerId === b.id ? 2 : 0;
       if (aDebt !== bDebt) return bDebt - aDebt;
@@ -202,10 +255,10 @@ export function createRoomController(options = {}) {
       return bCur - aCur;
     });
 
-    for (const bot of ordered) {
-      const action = chooseBotAction(game, bot.id);
+    for (const actor of ordered) {
+      const action = chooseBotAction(game, actor.id);
       if (action) {
-        return { botId: bot.id, action };
+        return { actorId: actor.id, action };
       }
     }
     return null;
@@ -216,23 +269,40 @@ export function createRoomController(options = {}) {
     if (destroyed || state.status !== 'playing' || !state.game) return;
     const task = findNextBotTask();
     if (!task) return;
-    const delay =
-      state.game.phase === 'auction' ? BOT_AUCTION_DELAY_MS : BOT_DELAY_MS;
+    const tNow = now();
+    const baseDelay =
+      state.game.phase === 'auction'
+        ? BOT_AUCTION_DELAY_MS
+        : BOT_ACTION_DELAY_MS;
+    const targetAt = Math.max(nextBotActAt, tNow + baseDelay);
+    const delay = Math.max(50, targetAt - tNow);
     botTimer = setTimeout(() => {
       botTimer = null;
       if (destroyed || state.status !== 'playing' || !state.game) return;
+      const freshNow = now();
+      if (freshNow < nextBotActAt) {
+        scheduleBot();
+        return;
+      }
       const freshTask = findNextBotTask();
       if (!freshTask) return;
-      const res = applyAction(state.game, freshTask.botId, freshTask.action, {
-        now: now(),
-      });
+      const res = applyAction(
+        state.game,
+        freshTask.actorId,
+        freshTask.action,
+        { now: freshNow, isAutoPlay: true }
+      );
       if (res.ok) {
         state.game = res.state;
+        const isAuctionAct =
+          freshTask.action.type === 'PLACE_BID' ||
+          freshTask.action.type === 'PASS_AUCTION';
+        noteStateProgress(state.game, freshNow, isAuctionAct);
         if (state.game.phase === 'finished') {
           state.status = 'finished';
         }
         emitState();
-        syncAuctionTimer();
+        syncGameTimer();
         scheduleBot();
       }
     }, delay);
@@ -439,12 +509,15 @@ export function createRoomController(options = {}) {
         gp.connected = false;
         // Hand over abandoned seat to AI bot so the match doesn't stall
         gp.isBot = true;
+        gp.autoPlay = false;
+        refreshActionTimer(state.game, now(), 0);
       }
       const humansLeft = state.lobbyPlayers.some((p) => !p.isBot);
       if (!humansLeft) {
         clearBotTimer();
-        clearAuctionTimer();
+        clearGameTimer();
       } else {
+        syncGameTimer();
         scheduleBot();
       }
     }
@@ -463,12 +536,15 @@ export function createRoomController(options = {}) {
     if (state.lobbyPlayers.length < MIN_PLAYERS) {
       return fail(`Cần ít nhất ${MIN_PLAYERS} người chơi để bắt đầu.`);
     }
+    const tNow = now();
     state.game = createInitialGameState(state.lobbyPlayers, state.rules, {
-      now: now(),
+      now: tNow,
     });
+    lastMoveSeenId = 0;
+    nextBotActAt = tNow + 900;
     state.status = 'playing';
     emitState();
-    syncAuctionTimer();
+    syncGameTimer();
     scheduleBot();
     return ok();
   }
@@ -477,7 +553,7 @@ export function createRoomController(options = {}) {
     if (playerId !== state.hostId) {
       return fail('Chỉ chủ phòng mới có thể chơi lại.');
     }
-    clearAuctionTimer();
+    clearGameTimer();
     clearBotTimer();
     if (state.lobbyPlayers.length < MIN_PLAYERS) {
       state.game = null;
@@ -485,12 +561,15 @@ export function createRoomController(options = {}) {
       emitState();
       return ok();
     }
+    const tNow = now();
     state.game = createInitialGameState(state.lobbyPlayers, state.rules, {
-      now: now(),
+      now: tNow,
     });
+    lastMoveSeenId = 0;
+    nextBotActAt = tNow + 900;
     state.status = 'playing';
     emitState();
-    syncAuctionTimer();
+    syncGameTimer();
     scheduleBot();
     return ok();
   }
@@ -499,16 +578,20 @@ export function createRoomController(options = {}) {
     if (state.status !== 'playing' || !state.game) {
       return fail('Trận đấu chưa bắt đầu.');
     }
-    const res = applyAction(state.game, playerId, action, { now: now() });
+    const tNow = now();
+    const res = applyAction(state.game, playerId, action, { now: tNow });
     if (!res.ok) {
       return fail(res.error);
     }
     state.game = res.state;
+    const isAuctionAct =
+      action?.type === 'PLACE_BID' || action?.type === 'PASS_AUCTION';
+    noteStateProgress(state.game, tNow, isAuctionAct);
     if (state.game.phase === 'finished') {
       state.status = 'finished';
     }
     emitState();
-    syncAuctionTimer();
+    syncGameTimer();
     scheduleBot();
     return ok();
   }
@@ -554,7 +637,7 @@ export function createRoomController(options = {}) {
 
   function destroy() {
     destroyed = true;
-    clearAuctionTimer();
+    clearGameTimer();
     clearBotTimer();
   }
 

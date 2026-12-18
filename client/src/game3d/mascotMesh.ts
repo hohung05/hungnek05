@@ -2525,35 +2525,123 @@ export function createMascotRig(
     visualRoot.add(pedGroup);
   }
 
-  // --- Cute Mini Jail Cage Overlay ---
+  // --- Expressive In-Jail Look: Striped Prison Bandana + Ball-and-Chain + Orbiting Dizzy Stars ---
   const jailGroup = new THREE.Group();
   const barMat = rigBag.mat(
     new THREE.MeshStandardMaterial({
-      color: '#7E8294',
-      roughness: 0.32,
-      metalness: 0.48,
-      emissive: '#222530',
-      emissiveIntensity: 0.14,
+      color: '#475569',
+      roughness: 0.3,
+      metalness: 0.68,
+      emissive: '#1e293b',
+      emissiveIntensity: 0.15,
     })
   );
-  const jailR = 0.51;
-  const jailH = 1.48;
-  const barGeo = rigBag.geo(new THREE.CylinderGeometry(0.022, 0.022, jailH, 10));
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+
+  // Cute black-and-white striped prison bandana & inmate number tag wrapped around neck
+  const stripeBundle = makeCanvas(256, 96);
+  let stripeTex: THREE.CanvasTexture | null = null;
+  if (stripeBundle) {
+    const [sc, sctx] = stripeBundle;
+    sctx.fillStyle = '#F8FAFC';
+    sctx.fillRect(0, 0, sc.width, sc.height);
+    sctx.fillStyle = '#1E293B';
+    for (let sy = 0; sy < sc.height; sy += 24) {
+      sctx.fillRect(0, sy, sc.width, 12);
+    }
+    // Crisp golden inmate tag on front center
+    sctx.fillStyle = '#FACC15';
+    sctx.fillRect(92, 22, 72, 52);
+    sctx.strokeStyle = '#1E293B';
+    sctx.lineWidth = 5;
+    sctx.strokeRect(92, 22, 72, 52);
+    sctx.fillStyle = '#1E293B';
+    sctx.font = '900 28px sans-serif';
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    sctx.fillText('#01', 128, 49);
+    stripeTex = makeCanvasTexture(rigBag, sc, true);
+  }
+
+  const bandanaMat = rigBag.mat(
+    new THREE.MeshStandardMaterial({
+      ...(stripeTex ? { map: stripeTex } : { color: '#1E293B' }),
+      roughness: 0.52,
+      metalness: 0.04,
+    })
+  );
+  const bandanaCollar = makeMesh(
+    rigBag.geo(new THREE.CylinderGeometry(0.32, 0.355, 0.16, 22, 1, true)),
+    bandanaMat
+  );
+  bandanaCollar.position.set(0, feetBaseY + 0.51, 0.01);
+  // Rotate so canvas center (u=0.5) faces +Z front
+  bandanaCollar.rotation.y = Math.PI;
+  jailGroup.add(bandanaCollar);
+
+  // Cute chunky iron ball-and-chain resting beside left foot on pedestal
+  const shackleBall = makeMesh(rigBag.geo(new THREE.SphereGeometry(0.11, 14, 12)), barMat);
+  shackleBall.position.set(-0.34, feetBaseY + 0.11, 0.22);
+  jailGroup.add(shackleBall);
+  const chainGeo = rigBag.geo(new THREE.TorusGeometry(0.032, 0.01, 6, 10));
+  for (let k = 0; k < 3; k++) {
+    const link = makeMesh(chainGeo, barMat, false);
+    link.position.set(-0.27 + k * 0.045, feetBaseY + 0.08 + k * 0.015, 0.18 - k * 0.035);
+    link.rotation.set(k * 0.8, 0.4, k * 0.6);
+    jailGroup.add(link);
+  }
+
+  // Orbiting gleaming 3D golden dizzy stars above the mascot's head!
+  const dizzyOrbit = new THREE.Group();
+  dizzyOrbit.position.set(0, feetBaseY + 1.48, 0);
+  const dizzyStarMat = rigBag.mat(
+    new THREE.MeshStandardMaterial({
+      color: '#FFE066',
+      roughness: 0.16,
+      metalness: 0.45,
+      emissive: '#FFB703',
+      emissiveIntensity: 1.05,
+    })
+  );
+  const dizzyRingMat = rigBag.mat(
+    new THREE.MeshBasicMaterial({
+      color: '#FFF3BF',
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    })
+  );
+  const dizzyRing = makeMesh(rigBag.geo(new THREE.TorusGeometry(0.34, 0.012, 6, 28)), dizzyRingMat, false);
+  dizzyRing.rotation.x = Math.PI / 2;
+  dizzyOrbit.add(dizzyRing);
+
+  const dizzyStarGeo = rigBag.geo(new THREE.OctahedronGeometry(0.072, 0));
+  const dizzyStars: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const star = makeMesh(dizzyStarGeo, dizzyStarMat, false);
+    star.position.set(Math.cos(a) * 0.34, 0, Math.sin(a) * 0.34);
+    star.scale.set(1.0, 1.35, 0.72);
+    dizzyOrbit.add(star);
+    dizzyStars.push(star);
+  }
+  jailGroup.add(dizzyOrbit);
+
+  // Airy 4-corner accent bars (keeps mascot's cute face & striped bandana 100% readable!)
+  const jailR = 0.52;
+  const jailH = 1.36;
+  const barGeo = rigBag.geo(new THREE.CylinderGeometry(0.018, 0.018, jailH, 8));
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
     const bar = makeMesh(barGeo, barMat);
-    bar.position.set(Math.cos(a) * jailR, jailH * 0.5 + 0.02, Math.sin(a) * jailR);
+    bar.position.set(Math.cos(a) * jailR, jailH * 0.5 + 0.04, Math.sin(a) * jailR);
     jailGroup.add(bar);
   }
-  const jailRingGeo = rigBag.geo(new THREE.TorusGeometry(jailR, 0.028, 10, 28));
-  const jailTop = makeMesh(jailRingGeo, barMat);
-  jailTop.rotation.x = Math.PI / 2;
-  jailTop.position.y = jailH + 0.02;
-  jailGroup.add(jailTop);
+  const jailRingGeo = rigBag.geo(new THREE.TorusGeometry(jailR, 0.022, 8, 24));
   const jailBot = makeMesh(jailRingGeo, barMat);
   jailBot.rotation.x = Math.PI / 2;
-  jailBot.position.y = 0.055;
+  jailBot.position.y = 0.06;
   jailGroup.add(jailBot);
+
   jailGroup.visible = false;
   visualRoot.add(jailGroup);
 
@@ -3202,6 +3290,7 @@ export function createMascotRig(
 
     setMood(mood: MascotMood) {
       baseMood = mood;
+      jailGroup.visible = inJail || baseMood === 'jail';
       syncFace();
     },
 
@@ -3213,7 +3302,7 @@ export function createMascotRig(
     setInJail(flag: boolean) {
       if (flag && !inJail) jailPop = 1.0;
       inJail = flag;
-      jailGroup.visible = flag;
+      jailGroup.visible = flag || baseMood === 'jail';
       if (!flag) jailGroup.position.y = 0;
       syncFace();
     },
@@ -3458,10 +3547,21 @@ export function createMascotRig(
         haloMat.opacity = 0.58 + pulse * 0.34;
       }
 
-      // --- Jail cage drop-in bounce ---
-      if (inJail && jailPop > 0) {
-        jailPop = Math.max(0, jailPop - dt * 4.5);
-        jailGroup.position.y = jailPop * jailPop * 0.85;
+      // --- Jail cage drop-in bounce, front-aligned bandana & orbiting dizzy stars ---
+      if (inJail || baseMood === 'jail') {
+        if (jailPop > 0) {
+          jailPop = Math.max(0, jailPop - dt * 4.5);
+          jailGroup.position.y = jailPop * jailPop * 0.85;
+        }
+        bandanaCollar.rotation.y = yawPivot.rotation.y + Math.PI;
+        bandanaCollar.position.y = figurePivot.position.y + 0.51;
+        dizzyOrbit.rotation.y = t * 3.4;
+        dizzyOrbit.rotation.z = Math.sin(t * 2.6) * 0.16;
+        dizzyOrbit.position.y = figurePivot.position.y + 1.46 + Math.sin(t * 4.2) * 0.04;
+        for (let k = 0; k < dizzyStars.length; k++) {
+          dizzyStars[k].rotation.y = -t * 5.2 + k;
+          dizzyStars[k].rotation.x = t * 3.5;
+        }
       }
 
       // --- Bankrupt shrink & fade ---

@@ -3,8 +3,8 @@
 // reads as a 45° diamond:
 //   - Screen-bottom (closest): (+1, 0, +1) -> Tile 0 (GO)
 //   - Screen-left:             (-1, 0, +1) -> Tile 10 (Jail)
-//   - Screen-top (farthest):   (-1, 0, -1) -> Tile 20 (Free Parking)
-//   - Screen-right:            (+1, 0, -1) -> Tile 30 (Go To Jail)
+//   - Screen-top (farthest):   (-1, 0, -1) -> Tile 20 (Airport / Sân Bay)
+//   - Screen-right:            (+1, 0, -1) -> Tile 30 (Festival / Tổ Chức Giải Đấu)
 
 export const TILE_W = 1.0;
 export const TILE_D = 1.54;
@@ -13,7 +13,7 @@ export const TILE_HEIGHT = 0.42;
 export const TILE_GAP = 0.035;
 export const TILE_STEP = TILE_W + TILE_GAP;
 
-export const COLOR_BAR_DEPTH = 0.42;
+export const COLOR_BAR_DEPTH = 0.48;
 export const COLOR_BAR_HEIGHT = 0.028;
 
 export const BOARD_SPAN = CORNER_SIZE * 2 + TILE_W * 9 + TILE_GAP * 10; // 12.43
@@ -28,7 +28,7 @@ export const OCEAN_HORIZON_COLOR = 0x1d9cb5;
 
 export const CAMERA_DEFAULTS = {
   vFov: 44,
-  overviewPitch: 0.80,
+  overviewPitch: 0.88,
   followPitch: 0.62,
   inspectPitch: 0.56,
   followZoom: 0.56,
@@ -78,7 +78,7 @@ export const DECK_ANCHORS = {
 export const BANK_ANCHOR = { x: -7.65, y: 0.35, z: 0.85 } as const;
 
 const FIRST_SIDE_OFFSET = CORNER_COORD - CORNER_SIZE / 2 - TILE_GAP - TILE_W / 2;
-const BUILDING_INWARD_OFFSET = TILE_D / 2 - COLOR_BAR_DEPTH / 2; // 0.56
+const BUILDING_INWARD_OFFSET = TILE_D / 2 - COLOR_BAR_DEPTH / 2; // 0.53
 const INV_SQRT2 = Math.SQRT1_2;
 
 function buildTileLayouts(): TileLayout[] {
@@ -321,13 +321,13 @@ export function getTokenSlotPosition(
       cx += 0.14;
       cz += 0.14;
     } else if (tile.index === 20) {
-      // Forward-inner plaza in front of the elevated Free Parking stage & toy car
-      cx += 0.22;
-      cz += 0.22;
+      // Forward-inner boarding apron in front of the 3D Airport runway, tower & jet
+      cx += 0.24;
+      cz += 0.24;
     } else if (tile.index === 30) {
-      // Inner-front portal pad clear of the constable archway
-      cx -= 0.14;
-      cz += 0.14;
+      // Front-inner festival plaza clear of the 3D Tournament Trophy Stage
+      cx -= 0.16;
+      cz += 0.16;
     }
     const radius = count <= 2 ? 0.26 : count <= 4 ? 0.32 : 0.36;
     const [ox, oz] = radialOffsets(idx, count, radius, -Math.PI / 4);
@@ -348,12 +348,12 @@ export function getTokenSlotPosition(
 
 /**
  * Computes exact camera distance so the entire 45° beveled diamond board
- * fits comfortably on portrait (e.g. 390×844, 375×667) and landscape screens.
+ * fills ~96–98% of portrait width (e.g. 390×844, 375×667) and fits cleanly on landscape.
  */
 export function getOverviewCameraDistance(
   aspect: number,
   vFovDeg: number,
-  marginFactor = 1.06,
+  marginFactor = 0.99,
   pitchRad: number = CAMERA_DEFAULTS.overviewPitch
 ): number {
   const safeAspect = Math.max(0.32, Math.min(2.6, aspect || 0.5));
@@ -361,22 +361,23 @@ export function getOverviewCameraDistance(
   const tanV = Math.tan(halfFovRad);
   const tanH = tanV * safeAspect;
 
-  const effectiveHalf = BOARD_HALF + RIM_OVERHANG;
+  // Rounded gold rim shaves diagonal overhang, letting the 40-tile diamond fill ~96-98% cleanly
+  const effectiveHalf = BOARD_HALF + RIM_OVERHANG * 0.85;
   const diagHalf = effectiveHalf * Math.SQRT2;
-  const margin = Math.max(0.95, marginFactor);
+  const margin = Math.max(0.9, marginFactor);
 
   // Horizontal fit against the left/right diamond corners (which sit on the focal depth plane).
   const distH = (diagHalf * margin) / tanH;
 
-  // Vertical fit against the near (GO) and far (Free Parking + diorama canopy) corners.
+  // Vertical fit against the near (GO) and far (Airport tower + diorama) corners.
   const sinP = Math.sin(pitchRad);
   const cosP = Math.cos(pitchRad);
   const nearDelta = diagHalf * cosP;
   const nearDrop = diagHalf * sinP + 0.35 * cosP;
-  const farRise = diagHalf * sinP + 1.35 * cosP;
+  const farRise = diagHalf * sinP + 1.45 * cosP;
 
-  const distNear = nearDelta + (nearDrop * margin * 1.06) / tanV;
-  const distFar = (farRise * margin * 1.12) / tanV - nearDelta;
+  const distNear = nearDelta + (nearDrop * margin * 1.04) / tanV;
+  const distFar = (farRise * margin * 1.08) / tanV - nearDelta;
 
   return Math.max(distH, distNear, distFar);
 }

@@ -212,7 +212,7 @@ export function HomeScreen({
               <h1 className="mp-hero-title">MOCHIPOLY</h1>
             </div>
           </div>
-          <p className="mp-hero-sub">Cờ Tỉ Phú 3D • Hasbro Classic</p>
+          <p className="mp-hero-sub">Cờ Tỉ Phú 3D • Sân Bay • Giải Đấu</p>
         </section>
 
         <section className="mp-showcase">
@@ -328,7 +328,7 @@ export function HomeScreen({
       </main>
 
       <footer className="mp-home-footer">
-        40 ô chuẩn Hasbro Gaming • C1009 • $1,500
+        40 ô chuẩn Hasbro C1009 • Sân Bay • Giải Đấu
       </footer>
     </div>
   );

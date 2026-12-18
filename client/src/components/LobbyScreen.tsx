@@ -49,6 +49,7 @@ function isLocalHostname(hostname: string): boolean {
 }
 
 const AUCTION_OPTIONS = [10, 12, 15] as const;
+const TURN_OPTIONS = [20, 25, 30, 45] as const;
 
 export function LobbyScreen({
   room,
@@ -73,7 +74,10 @@ export function LobbyScreen({
   const isHost = room.hostId === myPlayerId || mode === 'local';
   const players = room.lobbyPlayers;
   const canStart = isHost && players.length >= 2;
-  const isClassicDefault = !room.rules.freeParkingPot && !room.rules.fastStart;
+  const freeBuild = room.rules.freeBuild ?? true;
+  const turnSeconds = room.rules.turnSeconds ?? 25;
+  const isDefaultRules =
+    freeBuild && !room.rules.fastStart && turnSeconds === 25 && room.rules.auctionSeconds === 12;
 
   const showLanOption =
     mode === 'socket' && isLocalHostname(window.location.hostname) && lanUrls.length > 0;
@@ -338,7 +342,7 @@ export function LobbyScreen({
               <Settings2 size={16} />
               <span style={{ fontSize: 13.5, fontWeight: 900 }}>Cài đặt luật chơi</span>
               <span className="mp-hasbro-pill">
-                {isClassicDefault ? 'Chuẩn Hasbro Classic C1009 ✓' : 'Tùy chỉnh'}
+                {isDefaultRules ? 'Chuẩn Hasbro C1009 ✓' : 'Tùy chỉnh'}
               </span>
             </div>
             {rulesOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
@@ -348,20 +352,21 @@ export function LobbyScreen({
             <div className="mp-rules-body">
               <div className="mp-rule-row">
                 <div>
-                  <div className="mp-rule-row__title">Quỹ Đỗ Xe Miễn Phí</div>
+                  <div className="mp-rule-row__title">Xây nhà khi vào ô đất</div>
                   <div className="mp-rule-row__desc">
-                    Tiền thuế/phạt gom vào ô Free Parking (Luật mở rộng)
+                    Cho phép nâng cấp nhà ngay khi dừng vào ô đất của mình (tắt để dùng luật chỉ xây
+                    khi đủ bộ màu)
                   </div>
                 </div>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={room.rules.freeParkingPot}
-                  className={`mp-switch ${room.rules.freeParkingPot ? 'mp-switch--on' : ''}`}
+                  aria-checked={freeBuild}
+                  className={`mp-switch ${freeBuild ? 'mp-switch--on' : ''}`}
                   disabled={!isHost}
                   onClick={() => {
                     soundEngine.play('click');
-                    onUpdateRules({ freeParkingPot: !room.rules.freeParkingPot });
+                    onUpdateRules({ freeBuild: !freeBuild });
                   }}
                 >
                   <span className="mp-switch__knob" />
@@ -372,7 +377,7 @@ export function LobbyScreen({
                 <div>
                   <div className="mp-rule-row__title">Khởi đầu nhanh</div>
                   <div className="mp-rule-row__desc">
-                    Chia sẵn ô ngẫu nhiên lúc bắt đầu (Luật mở rộng)
+                    Tặng sẵn 2 ô đất ngẫu nhiên lúc bắt đầu trận đấu
                   </div>
                 </div>
                 <button
@@ -392,10 +397,33 @@ export function LobbyScreen({
 
               <div className="mp-rule-row">
                 <div>
+                  <div className="mp-rule-row__title">Thời gian mỗi lượt</div>
+                  <div className="mp-rule-row__desc">Hết giờ tự động chuyển sang Tự Động Chơi</div>
+                </div>
+                <div className="mp-seg" style={{ flexShrink: 0 }}>
+                  {TURN_OPTIONS.map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      className={turnSeconds === sec ? 'is-active' : ''}
+                      disabled={!isHost}
+                      onClick={() => {
+                        soundEngine.play('click');
+                        onUpdateRules({ turnSeconds: sec });
+                      }}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mp-rule-row">
+                <div>
                   <div className="mp-rule-row__title">Thời gian đấu giá</div>
                   <div className="mp-rule-row__desc">Đếm ngược sau mỗi lượt trả giá</div>
                 </div>
-                <div className="mp-seg">
+                <div className="mp-seg" style={{ flexShrink: 0 }}>
                   {AUCTION_OPTIONS.map((sec) => (
                     <button
                       key={sec}

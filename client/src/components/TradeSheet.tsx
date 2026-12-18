@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowLeftRight, Check, Inbox, Send, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Check, Inbox, Plus, Send, Tag, X } from 'lucide-react';
 import type { GameAction, GameState, PlayerState } from '@shared/types';
-import {
-  GROUP_COLORS,
-  GROUP_TILES,
-  TILES,
-  getMortgageInterest,
-} from '@shared/boardData.js';
+import { GROUP_COLORS, GROUP_TILES, TILES } from '@shared/boardData.js';
 import { MascotAvatar } from './MascotAvatar';
 import { soundEngine } from '../audio/soundEngine';
 
@@ -15,11 +10,18 @@ export interface TradeSheetProps {
   game: GameState;
   myPlayerId: string;
   onClose: () => void;
+  onOpenSellOffer: (tileIndex?: number) => void;
   onAction: (action: GameAction, actingPlayerId?: string) => void;
 }
 
 function fmt(amount: number): string {
-  return amount.toLocaleString('en-US');
+  return Math.round(amount).toLocaleString('en-US');
+}
+
+function getHousesLabel(houses: number): string {
+  if (houses === 5) return '1 Khách sạn';
+  if (houses > 0) return `${houses} Nhà`;
+  return 'Đất nền';
 }
 
 function getTradableTiles(game: GameState, playerId: string): number[] {
@@ -43,6 +45,7 @@ export function TradeSheet({
   game,
   myPlayerId,
   onClose,
+  onOpenSellOffer,
   onAction,
 }: TradeSheetProps) {
   const me = game.players.find((p) => p.id === myPlayerId) ?? null;
@@ -51,12 +54,29 @@ export function TradeSheet({
     [game.players, myPlayerId]
   );
   const pendingTrades = useMemo(() => game.trades ?? [], [game.trades]);
-  const incomingCount = useMemo(
+  const saleOffers = useMemo(() => game.saleOffers ?? [], [game.saleOffers]);
+
+  const incomingTradesCount = useMemo(
     () => pendingTrades.filter((t) => t.toId === myPlayerId).length,
     [pendingTrades, myPlayerId]
   );
+  const incomingSalesCount = useMemo(
+    () =>
+      saleOffers.filter(
+        (o) =>
+          o.sellerId !== myPlayerId &&
+          (o.buyerId === 'all' || o.buyerId === myPlayerId) &&
+          !(o.declinedBy ?? []).includes(myPlayerId)
+      ).length,
+    [saleOffers, myPlayerId]
+  );
 
-  const [tab, setTab] = useState<'create' | 'pending'>('create');
+  const hasOwnedTile = useMemo(() => {
+    if (!me) return false;
+    return Object.values(game.properties).some((prop) => prop?.ownerId === me.id);
+  }, [game.properties, me]);
+
+  const [tab, setTab] = useState<'create' | 'pending' | 'sales'>('create');
   const [targetId, setTargetId] = useState<string>('');
   const [offerCash, setOfferCash] = useState(0);
   const [requestCash, setRequestCash] = useState(0);
@@ -67,25 +87,49 @@ export function TradeSheet({
 
   useEffect(() => {
     if (!open) return;
-    if (incomingCount > 0) setTab('pending');
+    if (incomingSalesCount > 0 && incomingTradesCount === 0) {
+      setTab('sales');
+    } else if (incomingTradesCount > 0) {
+      setTab('pending');
+    }
     if (targets.length > 0 && !targets.some((t) => t.id === targetId)) {
       setTargetId(targets[0].id);
       setRequestProps([]);
       setRequestCash(0);
       setRequestJail(0);
     }
-  }, [open, incomingCount, targets, targetId]);
+  }, [open, incomingTradesCount, incomingSalesCount, targets, targetId]);
 
   const target: PlayerState | null = targets.find((t) => t.id === targetId) ?? targets[0] ?? null;
 
-  const myTiles = useMemo(
-    () => (me ? getTradableTiles(game, me.id) : []),
-    [game, me]
-  );
+  const myTiles = useMemo(() => (me ? getTradableTiles(game, me.id) : []), [game, me]);
   const targetTiles = useMemo(
     () => (target ? getTradableTiles(game, target.id) : []),
     [game, target]
   );
+
+  const sortedSaleOffers = useMemo(() => {
+    return [...saleOffers].sort((a, b) => {
+      const aInc =
+        a.sellerId !== myPlayerId &&
+        (a.buyerId === 'all' || a.buyerId === myPlayerId) &&
+        !(a.declinedBy ?? []).includes(myPlayerId)
+          ? 0
+          : a.sellerId === myPlayerId
+            ? 1
+            : 2;
+      const bInc =
+        b.sellerId !== myPlayerId &&
+        (b.buyerId === 'all' || b.buyerId === myPlayerId) &&
+        !(b.declinedBy ?? []).includes(myPlayerId)
+          ? 0
+          : b.sellerId === myPlayerId
+            ? 1
+            : 2;
+      if (aInc !== bInc) return aInc - bInc;
+      return b.createdAt - a.createdAt;
+    });
+  }, [saleOffers, myPlayerId]);
 
   if (!open) return null;
 
@@ -93,15 +137,6 @@ export function TradeSheet({
     soundEngine.play('click');
     setter(list.includes(val) ? list.filter((x) => x !== val) : [...list, val]);
   };
-
-  const offerMortInterest = offerProps.reduce(
-    (sum, idx) => sum + (game.properties[idx]?.mortgaged ? getMortgageInterest(TILES[idx]) : 0),
-    0
-  );
-  const requestMortInterest = requestProps.reduce(
-    (sum, idx) => sum + (game.properties[idx]?.mortgaged ? getMortgageInterest(TILES[idx]) : 0),
-    0
-  );
 
   const myJailMax = me?.jailCards?.length ?? 0;
   const targetJailMax = target?.jailCards?.length ?? 0;
@@ -111,7 +146,9 @@ export function TradeSheet({
   const hasOffer = offerProps.length > 0 || clampedOfferCash > 0 || offerJail > 0;
   const hasRequest = requestProps.length > 0 || clampedRequestCash > 0 || requestJail > 0;
   const tradeBlockedPhase = game.phase === 'auction' || game.phase === 'finished';
-  const canSubmit = Boolean(me && !me.bankrupt && target && !tradeBlockedPhase && (hasOffer || hasRequest));
+  const canSubmit = Boolean(
+    me && !me.bankrupt && target && !tradeBlockedPhase && (hasOffer || hasRequest)
+  );
 
   const resetDraft = () => {
     setOfferCash(0);
@@ -148,7 +185,7 @@ export function TradeSheet({
       <div className="mp-sheet mp-sheet--tall" onClick={(e) => e.stopPropagation()}>
         <div className="mp-sheet-handle" />
         <div className="mp-sheet-head">
-          <h3 className="mp-sheet-title">Giao dịch tài sản</h3>
+          <h3 className="mp-sheet-title">Giao dịch &amp; Rao bán</h3>
           <button type="button" className="mp-close-btn" onClick={onClose} aria-label="Đóng">
             <X size={16} strokeWidth={2.8} />
           </button>
@@ -164,7 +201,7 @@ export function TradeSheet({
             }}
           >
             <ArrowLeftRight size={13} />
-            Tạo đề nghị
+            Trao đổi
           </button>
           <button
             type="button"
@@ -176,6 +213,17 @@ export function TradeSheet({
           >
             <Inbox size={13} />
             Đang chờ ({pendingTrades.length})
+          </button>
+          <button
+            type="button"
+            className={`mp-tab ${tab === 'sales' ? 'is-active' : ''}`}
+            onClick={() => {
+              soundEngine.play('click');
+              setTab('sales');
+            }}
+          >
+            <Tag size={13} />
+            Rao bán ({saleOffers.length})
           </button>
         </div>
 
@@ -276,12 +324,11 @@ export function TradeSheet({
                   <div className="mp-chip-list">
                     {myTiles.length === 0 ? (
                       <span className="mp-rule-row__desc">
-                        Không có ô đất nào (chưa xây nhà) để trao đổi.
+                        Không có ô đất chưa xây nhà để trao đổi (dùng tab Rao bán để bán ô đã có nhà).
                       </span>
                     ) : (
                       myTiles.map((idx) => {
                         const tile = TILES[idx];
-                        const mort = Boolean(game.properties[idx]?.mortgaged);
                         return (
                           <button
                             key={idx}
@@ -294,7 +341,6 @@ export function TradeSheet({
                               style={{ background: tile.group ? GROUP_COLORS[tile.group] : '#aaa' }}
                             />
                             {tile.shortName}
-                            {mort && <span style={{ color: 'var(--mp-danger-dark)' }}>(M)</span>}
                           </button>
                         );
                       })
@@ -363,12 +409,11 @@ export function TradeSheet({
                     <div className="mp-chip-list">
                       {targetTiles.length === 0 ? (
                         <span className="mp-rule-row__desc">
-                          {target.name} chưa có ô đất nào (chưa xây nhà).
+                          {target.name} chưa có ô đất chưa xây nhà nào.
                         </span>
                       ) : (
                         targetTiles.map((idx) => {
                           const tile = TILES[idx];
-                          const mort = Boolean(game.properties[idx]?.mortgaged);
                           return (
                             <button
                               key={idx}
@@ -385,25 +430,12 @@ export function TradeSheet({
                                 }}
                               />
                               {tile.shortName}
-                              {mort && <span style={{ color: 'var(--mp-danger-dark)' }}>(M)</span>}
                             </button>
                           );
                         })
                       )}
                     </div>
                   </section>
-                )}
-
-                {(offerMortInterest > 0 || requestMortInterest > 0) && (
-                  <div className="mp-warn-box">
-                    <AlertTriangle size={15} style={{ flexShrink: 0 }} />
-                    <span>
-                      Có ô đang thế chấp (+10% lãi thế chấp ngay khi nhận):{' '}
-                      {requestMortInterest > 0 ? `bạn trả $${fmt(requestMortInterest)}` : ''}
-                      {requestMortInterest > 0 && offerMortInterest > 0 ? ', ' : ''}
-                      {offerMortInterest > 0 ? `${target?.name} trả $${fmt(offerMortInterest)}` : ''}.
-                    </span>
-                  </div>
                 )}
 
                 <button
@@ -417,139 +449,329 @@ export function TradeSheet({
                 </button>
               </>
             )
-          ) : pendingTrades.length === 0 ? (
-            <div className="mp-empty">Hiện không có lời mời giao dịch nào đang chờ.</div>
-          ) : (
-            pendingTrades.map((trade) => {
-              const fromP = getPlayer(trade.fromId);
-              const toP = getPlayer(trade.toId);
-              const isIncoming = trade.toId === myPlayerId;
-              const isOutgoing = trade.fromId === myPlayerId;
-              return (
-                <article key={trade.id} className="mp-trade-card">
-                  <div className="mp-trade-box__head">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      {fromP && <MascotAvatar avatar={fromP.avatar} size={22} showRing />}
-                      {fromP?.name ?? 'Người chơi'} → {toP?.name ?? 'Người chơi'}
-                    </span>
-                    <span className="mp-badge mp-badge--host">
-                      {isIncoming ? 'Gửi cho bạn' : isOutgoing ? 'Bạn đã gửi' : 'Đang chờ'}
-                    </span>
-                  </div>
-
-                  <div className="mp-trade-cols">
-                    <div className="mp-trade-col">
-                      <div className="mp-trade-col__title">{fromP?.name} đưa:</div>
-                      {trade.offerCash > 0 && (
-                        <strong className="mp-num" style={{ color: '#0F6B38' }}>
-                          💵 ${fmt(trade.offerCash)}
-                        </strong>
-                      )}
-                      {trade.offerJailCards > 0 && (
-                        <span>🎟️ {trade.offerJailCards} thẻ Miễn Tù</span>
-                      )}
-                      {trade.offerTiles.map((idx) => (
-                        <span key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <span
-                            className="mp-gdot"
-                            style={{
-                              background: TILES[idx]?.group ? GROUP_COLORS[TILES[idx].group!] : '#aaa',
-                            }}
-                          />
-                          {TILES[idx]?.shortName}
-                          {game.properties[idx]?.mortgaged ? ' (M)' : ''}
-                        </span>
-                      ))}
-                      {trade.offerCash === 0 &&
-                        trade.offerJailCards === 0 &&
-                        trade.offerTiles.length === 0 && <span>—</span>}
+          ) : tab === 'pending' ? (
+            pendingTrades.length === 0 ? (
+              <div className="mp-empty">Hiện không có lời mời giao dịch nào đang chờ.</div>
+            ) : (
+              pendingTrades.map((trade) => {
+                const fromP = getPlayer(trade.fromId);
+                const toP = getPlayer(trade.toId);
+                const isIncoming = trade.toId === myPlayerId;
+                const isOutgoing = trade.fromId === myPlayerId;
+                return (
+                  <article key={trade.id} className="mp-trade-card">
+                    <div className="mp-trade-box__head">
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        {fromP && <MascotAvatar avatar={fromP.avatar} size={22} showRing />}
+                        {fromP?.name ?? 'Người chơi'} → {toP?.name ?? 'Người chơi'}
+                      </span>
+                      <span className="mp-badge mp-badge--host">
+                        {isIncoming ? 'Gửi cho bạn' : isOutgoing ? 'Bạn đã gửi' : 'Đang chờ'}
+                      </span>
                     </div>
 
-                    <div className="mp-trade-col">
-                      <div className="mp-trade-col__title">{toP?.name} đưa:</div>
-                      {trade.requestCash > 0 && (
-                        <strong className="mp-num" style={{ color: '#0F6B38' }}>
-                          💵 ${fmt(trade.requestCash)}
-                        </strong>
-                      )}
-                      {trade.requestJailCards > 0 && (
-                        <span>🎟️ {trade.requestJailCards} thẻ Miễn Tù</span>
-                      )}
-                      {trade.requestTiles.map((idx) => (
-                        <span key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <div className="mp-trade-cols">
+                      <div className="mp-trade-col">
+                        <div className="mp-trade-col__title">{fromP?.name} đưa:</div>
+                        {trade.offerCash > 0 && (
+                          <strong className="mp-num" style={{ color: '#0F6B38' }}>
+                            💵 ${fmt(trade.offerCash)}
+                          </strong>
+                        )}
+                        {trade.offerJailCards > 0 && (
+                          <span>🎟️ {trade.offerJailCards} thẻ Miễn Tù</span>
+                        )}
+                        {trade.offerTiles.map((idx) => (
                           <span
-                            className="mp-gdot"
-                            style={{
-                              background: TILES[idx]?.group ? GROUP_COLORS[TILES[idx].group!] : '#aaa',
-                            }}
-                          />
-                          {TILES[idx]?.shortName}
-                          {game.properties[idx]?.mortgaged ? ' (M)' : ''}
-                        </span>
-                      ))}
-                      {trade.requestCash === 0 &&
-                        trade.requestJailCards === 0 &&
-                        trade.requestTiles.length === 0 && <span>—</span>}
-                    </div>
-                  </div>
+                            key={idx}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          >
+                            <span
+                              className="mp-gdot"
+                              style={{
+                                background: TILES[idx]?.group
+                                  ? GROUP_COLORS[TILES[idx].group!]
+                                  : '#aaa',
+                              }}
+                            />
+                            {TILES[idx]?.shortName}
+                          </span>
+                        ))}
+                        {trade.offerCash === 0 &&
+                          trade.offerJailCards === 0 &&
+                          trade.offerTiles.length === 0 && <span>—</span>}
+                      </div>
 
-                  {isIncoming && (
-                    <div style={{ display: 'flex', gap: 8 }}>
+                      <div className="mp-trade-col">
+                        <div className="mp-trade-col__title">{toP?.name} đưa:</div>
+                        {trade.requestCash > 0 && (
+                          <strong className="mp-num" style={{ color: '#0F6B38' }}>
+                            💵 ${fmt(trade.requestCash)}
+                          </strong>
+                        )}
+                        {trade.requestJailCards > 0 && (
+                          <span>🎟️ {trade.requestJailCards} thẻ Miễn Tù</span>
+                        )}
+                        {trade.requestTiles.map((idx) => (
+                          <span
+                            key={idx}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          >
+                            <span
+                              className="mp-gdot"
+                              style={{
+                                background: TILES[idx]?.group
+                                  ? GROUP_COLORS[TILES[idx].group!]
+                                  : '#aaa',
+                              }}
+                            />
+                            {TILES[idx]?.shortName}
+                          </span>
+                        ))}
+                        {trade.requestCash === 0 &&
+                          trade.requestJailCards === 0 &&
+                          trade.requestTiles.length === 0 && <span>—</span>}
+                      </div>
+                    </div>
+
+                    {isIncoming && (
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-cream"
+                          style={{ flex: 1, padding: '8px', fontSize: 13 }}
+                          onClick={() => {
+                            soundEngine.play('click');
+                            onAction(
+                              { type: 'RESPOND_TRADE', tradeId: trade.id, accept: false },
+                              myPlayerId
+                            );
+                          }}
+                        >
+                          Từ chối
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-mint"
+                          style={{
+                            flex: 1,
+                            padding: '8px',
+                            fontSize: 13,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 4,
+                          }}
+                          onClick={() => {
+                            onAction(
+                              { type: 'RESPOND_TRADE', tradeId: trade.id, accept: true },
+                              myPlayerId
+                            );
+                          }}
+                        >
+                          <Check size={14} strokeWidth={3} />
+                          Chấp nhận
+                        </button>
+                      </div>
+                    )}
+
+                    {isOutgoing && (
                       <button
                         type="button"
                         className="btn btn-cream"
-                        style={{ flex: 1, padding: '8px', fontSize: 13 }}
+                        style={{ width: '100%', padding: '7px', fontSize: 12.5 }}
                         onClick={() => {
                           soundEngine.play('click');
-                          onAction(
-                            { type: 'RESPOND_TRADE', tradeId: trade.id, accept: false },
-                            myPlayerId
-                          );
+                          onAction({ type: 'CANCEL_TRADE', tradeId: trade.id }, myPlayerId);
                         }}
                       >
-                        Từ chối
+                        Hủy đề nghị
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-mint"
-                        style={{
-                          flex: 1,
-                          padding: '8px',
-                          fontSize: 13,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: 4,
-                        }}
-                        onClick={() => {
-                          onAction(
-                            { type: 'RESPOND_TRADE', tradeId: trade.id, accept: true },
-                            myPlayerId
-                          );
-                        }}
-                      >
-                        <Check size={14} strokeWidth={3} />
-                        Chấp nhận
-                      </button>
-                    </div>
-                  )}
+                    )}
+                  </article>
+                );
+              })
+            )
+          ) : (
+            /* 3rd Tab: Direct Property Sale Offers (Rao bán) */
+            <>
+              {me && !me.bankrupt && hasOwnedTile && !tradeBlockedPhase && (
+                <button
+                  type="button"
+                  className="btn btn-gold"
+                  style={{ width: '100%', padding: '9px 14px', fontSize: 13.5 }}
+                  onClick={() => {
+                    soundEngine.play('click');
+                    onOpenSellOffer();
+                  }}
+                >
+                  <Plus size={15} strokeWidth={2.8} />
+                  Rao bán tài sản
+                </button>
+              )}
 
-                  {isOutgoing && (
-                    <button
-                      type="button"
-                      className="btn btn-cream"
-                      style={{ width: '100%', padding: '7px', fontSize: 12.5 }}
-                      onClick={() => {
-                        soundEngine.play('click');
-                        onAction({ type: 'CANCEL_TRADE', tradeId: trade.id }, myPlayerId);
-                      }}
-                    >
-                      Hủy đề nghị
-                    </button>
-                  )}
-                </article>
-              );
-            })
+              {sortedSaleOffers.length === 0 ? (
+                <div className="mp-empty">
+                  Chưa có tin rao bán tài sản nào. Bạn có thể rao bán bất kỳ ô đất nào (kể cả đã xây
+                  nhà/khách sạn) với giá tự chọn!
+                </div>
+              ) : (
+                sortedSaleOffers.map((offer) => {
+                  const seller = getPlayer(offer.sellerId);
+                  const targetBuyer =
+                    offer.buyerId === 'all' ? null : getPlayer(offer.buyerId) ?? null;
+                  const tile = TILES[offer.tileIndex];
+                  const prop = game.properties[offer.tileIndex];
+                  const houses = prop?.houses ?? offer.houses ?? 0;
+                  const isFestival = game.festival?.tileIndex === offer.tileIndex;
+                  const isOutgoing = offer.sellerId === myPlayerId;
+                  const isDeclined = (offer.declinedBy ?? []).includes(myPlayerId);
+                  const isIncoming =
+                    !isOutgoing &&
+                    !isDeclined &&
+                    !me?.bankrupt &&
+                    (offer.buyerId === 'all' || offer.buyerId === myPlayerId);
+                  const canAfford = (me?.cash ?? 0) >= offer.price;
+                  const totalValue =
+                    (tile?.price ?? 0) + (tile?.houseCost ? houses * tile.houseCost : 0);
+
+                  return (
+                    <article key={offer.id} className="mp-trade-card">
+                      <div className="mp-trade-box__head">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                          {seller && <MascotAvatar avatar={seller.avatar} size={24} showRing />}
+                          <span className="mp-truncate">
+                            {seller?.name ?? 'Người chơi'} →{' '}
+                            {offer.buyerId === 'all'
+                              ? 'Tất cả'
+                              : targetBuyer?.name ?? 'Người chơi'}
+                          </span>
+                        </span>
+                        <span className="mp-badge mp-badge--host">
+                          {isIncoming
+                            ? 'Rao cho bạn'
+                            : isOutgoing
+                              ? 'Bạn đang rao'
+                              : isDeclined
+                                ? 'Đã bỏ qua'
+                                : 'Đang rao'}
+                        </span>
+                      </div>
+
+                      {tile && (
+                        <div className="mp-sale-summary-card">
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 5,
+                                fontSize: 13,
+                                fontWeight: 900,
+                                color: 'var(--mp-ink)',
+                              }}
+                            >
+                              <span
+                                className="mp-swatch"
+                                style={{
+                                  width: 11,
+                                  height: 11,
+                                  background: tile.group ? GROUP_COLORS[tile.group] : '#aaa',
+                                }}
+                              />
+                              <span className="mp-truncate">{tile.name}</span>
+                              {isFestival && (
+                                <span className="mp-fest-tag mp-num">
+                                  🏆 ×{game.festival?.multiplier}
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 700,
+                                color: 'var(--mp-muted)',
+                                marginTop: 2,
+                              }}
+                            >
+                              {getHousesLabel(houses)} • Giá trị gốc: ${fmt(totalValue)}
+                            </div>
+                          </div>
+                          <div
+                            className="mp-num"
+                            style={{
+                              fontFamily: 'var(--mp-font-display)',
+                              fontSize: 18,
+                              fontWeight: 800,
+                              color: '#0F6B38',
+                              flexShrink: 0,
+                            }}
+                          >
+                            ${fmt(offer.price)}
+                          </div>
+                        </div>
+                      )}
+
+                      {isIncoming && (
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <button
+                            type="button"
+                            className="btn btn-cream"
+                            style={{ flex: 0.85, padding: '8px', fontSize: 13 }}
+                            onClick={() => {
+                              soundEngine.play('click');
+                              onAction(
+                                { type: 'DECLINE_SALE_OFFER', offerId: offer.id },
+                                myPlayerId
+                              );
+                            }}
+                          >
+                            Từ chối
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-mint mp-num"
+                            style={{ flex: 1.25, padding: '8px', fontSize: 13 }}
+                            disabled={!canAfford || tradeBlockedPhase}
+                            title={
+                              !canAfford
+                                ? `Bạn còn thiếu $${fmt(offer.price - (me?.cash ?? 0))}`
+                                : `Mua ngay ${tile?.name} với giá $${fmt(offer.price)}`
+                            }
+                            onClick={() => {
+                              onAction(
+                                { type: 'BUY_SALE_OFFER', offerId: offer.id },
+                                myPlayerId
+                              );
+                            }}
+                          >
+                            <Check size={14} strokeWidth={3} />
+                            MUA ${fmt(offer.price)}
+                          </button>
+                        </div>
+                      )}
+
+                      {isOutgoing && (
+                        <button
+                          type="button"
+                          className="btn btn-cream"
+                          style={{ width: '100%', padding: '7px', fontSize: 12.5 }}
+                          onClick={() => {
+                            soundEngine.play('click');
+                            onAction(
+                              { type: 'CANCEL_SALE_OFFER', offerId: offer.id },
+                              myPlayerId
+                            );
+                          }}
+                        >
+                          Hủy rao bán
+                        </button>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </>
           )}
         </div>
       </div>

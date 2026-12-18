@@ -103,8 +103,8 @@ export type TileType =
   | 'chance'
   | 'community'
   | 'jail'
-  | 'freeparking'
-  | 'gotojail';
+  | 'airport'
+  | 'festival';
 
 export type ColorGroup =
   | 'brown'
@@ -164,14 +164,20 @@ export interface CardDef {
 // --- Game Engine ---
 
 export interface GameRules {
-  freeParkingPot: boolean;
+  freeBuild: boolean;
   fastStart: boolean;
   auctionSeconds: number;
+  turnSeconds: number;
+  /** @deprecated Kept optional for backwards compatibility; ignored by engine. */
+  freeParkingPot?: boolean;
 }
 
 export type GamePhase =
   | 'pre_roll'
+  | 'airport_select'
+  | 'festival_select'
   | 'buy_or_auction'
+  | 'upgrade_prompt'
   | 'auction'
   | 'card_reveal'
   | 'utility_roll'
@@ -192,10 +198,14 @@ export type EventKind =
   | 'card'
   | 'build'
   | 'sell'
-  | 'mortgage'
-  | 'unmortgage'
   | 'jail'
   | 'jail_free'
+  | 'airport_ready'
+  | 'airport_fly'
+  | 'festival'
+  | 'sale_offer'
+  | 'sale_accept'
+  | 'autoplay'
   | 'auction_start'
   | 'bid'
   | 'auction_win'
@@ -220,12 +230,15 @@ export interface PlayerState extends LobbyPlayer {
   jailTurns: number;
   jailCards: CardDeck[];
   bankrupt: boolean;
+  atAirport: boolean;
+  autoPlay: boolean;
 }
 
 export interface PropertyState {
   ownerId: string | null;
   /** 0..4 houses, 5 = hotel */
   houses: number;
+  /** Always false in current ruleset (no mortgage). */
   mortgaged: boolean;
 }
 
@@ -236,7 +249,25 @@ export interface MoveRecord {
   to: number;
   steps: number[];
   passedGo: boolean;
-  reason: 'roll' | 'card' | 'jail' | 'back';
+  reason: 'roll' | 'card' | 'jail' | 'back' | 'airport';
+}
+
+export interface FestivalState {
+  tileIndex: number;
+  hostPlayerId: string;
+  multiplier: number;
+  hostCount: number;
+}
+
+export interface SaleOffer {
+  id: string;
+  sellerId: string;
+  buyerId: string | 'all';
+  tileIndex: number;
+  price: number;
+  houses: number;
+  declinedBy: string[];
+  createdAt: number;
 }
 
 export interface PendingCard {
@@ -338,14 +369,22 @@ export interface GameState {
   canRollAgain: boolean;
   lastMove: MoveRecord | null;
   pendingBuyTile: number | null;
+  pendingUpgradeTile: number | null;
   pendingCard: PendingCard | null;
   pendingUtility: PendingUtility | null;
+  festival: FestivalState | null;
+  festivalHostCount: number;
   auction: AuctionState | null;
   auctionQueue: AuctionQueueState | null;
   pendingDebt: PendingDebt | null;
   trades: TradeOffer[];
   nextTradeId: number;
+  saleOffers: SaleOffer[];
+  nextSaleOfferId: number;
   nextMoveId: number;
+  actionDeadline: number | null;
+  actionDurationMs: number | null;
+  actionActorId: string | null;
   winnerId: string | null;
   eliminationOrder: string[];
   logs: LogEntry[];
@@ -359,14 +398,28 @@ export type GameAction =
   | { type: 'USE_JAIL_CARD' }
   | { type: 'BUY_PROPERTY' }
   | { type: 'DECLINE_PROPERTY' }
+  | { type: 'UPGRADE_PROPERTY' }
+  | { type: 'SKIP_UPGRADE' }
+  | { type: 'FLY_TO_TILE'; tileIndex: number }
+  | { type: 'SELECT_FESTIVAL_TILE'; tileIndex: number }
+  | { type: 'SKIP_FESTIVAL' }
   | { type: 'PLACE_BID'; amount: number }
   | { type: 'PASS_AUCTION' }
   | { type: 'ACK_CARD' }
   | { type: 'ROLL_UTILITY' }
   | { type: 'BUILD_HOUSE'; tileIndex: number }
   | { type: 'SELL_HOUSE'; tileIndex: number; stripGroup?: boolean }
-  | { type: 'MORTGAGE'; tileIndex: number }
-  | { type: 'UNMORTGAGE'; tileIndex: number }
+  | { type: 'SELL_PROPERTY_BANK'; tileIndex: number }
+  | {
+      type: 'CREATE_SALE_OFFER';
+      tileIndex: number;
+      buyerId: string | 'all';
+      price: number;
+    }
+  | { type: 'BUY_SALE_OFFER'; offerId: string }
+  | { type: 'DECLINE_SALE_OFFER'; offerId: string }
+  | { type: 'CANCEL_SALE_OFFER'; offerId: string }
+  | { type: 'SET_AUTOPLAY'; enabled: boolean }
   | {
       type: 'PROPOSE_TRADE';
       toId: string;
@@ -400,10 +453,16 @@ export interface TickAuctionResult {
   state: GameState;
 }
 
+export interface TickTurnTimerResult {
+  changed: boolean;
+  state: GameState;
+}
+
 export interface ActionOptions {
   now?: number;
   rng?: () => number;
   dice?: [number, number];
+  isAutoPlay?: boolean;
 }
 
 export interface CreateGameOptions {

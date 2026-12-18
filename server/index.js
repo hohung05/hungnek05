@@ -565,15 +565,23 @@ io.on('connection', (socket) => {
     runControllerCall(
       socket,
       ({ entry, playerId }) => {
+        const state = entry.controller.getState();
         let actorId = playerId;
         if (actingPlayerId && actingPlayerId !== playerId) {
-          const state = entry.controller.getState();
           const isHost = state?.hostId === playerId;
+          const targetLobby = state?.lobbyPlayers?.find((p) => p.id === actingPlayerId);
+          const targetGame = state?.game?.players?.find((p) => p.id === actingPlayerId);
+          const targetIsBot = Boolean(targetLobby?.isBot || targetGame?.isBot);
           const targetIsLocal =
             entry.localPlayerIds.has(actingPlayerId) || !entry.playerSockets.has(actingPlayerId);
-          if (state?.passAndPlay && isHost && targetIsLocal) {
+          if (state?.passAndPlay && isHost && targetIsLocal && !targetIsBot) {
             actorId = actingPlayerId;
           }
+        }
+        // Reject spoofing a true bot seat, while always allowing human players (even in autoPlay!)
+        const actorGame = state?.game?.players?.find((p) => p.id === actorId);
+        if (actorGame?.isBot) {
+          return { ok: false, error: 'Không thể gửi hành động thay cho Bot.' };
         }
         return entry.controller.dispatchAction(actorId, action);
       },

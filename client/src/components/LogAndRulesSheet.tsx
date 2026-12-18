@@ -5,7 +5,6 @@ import {
   GROUP_COLORS,
   GROUP_NAMES,
   TILES,
-  getUnmortgageCost,
   isOwnable,
 } from '@shared/boardData.js';
 import { EMOTES } from '@shared/cosmetics.js';
@@ -60,6 +59,7 @@ function classifyLogTone(type?: string, text?: string): FeedEntry['tone'] {
     t === 'pass_go' ||
     t === 'cash_gain' ||
     t === 'build' ||
+    t === 'festival' ||
     t === 'win' ||
     t === 'auction_win' ||
     t === 'jail_free' ||
@@ -73,13 +73,31 @@ function classifyLogTone(type?: string, text?: string): FeedEntry['tone'] {
     t === 'cash_loss' ||
     t === 'jail' ||
     t === 'bankrupt' ||
-    t === 'mortgage' ||
     t === 'bad'
   ) {
     return 'bad';
   }
-  if (t === 'card' || t === 'doubles' || t === 'auction_start' || t === 'bid') return 'card';
-  if (t === 'trade' || t === 'trade_offer' || t === 'trade_accept') return 'trade';
+  if (
+    t === 'card' ||
+    t === 'doubles' ||
+    t === 'auction_start' ||
+    t === 'bid' ||
+    t === 'airport_ready' ||
+    t === 'airport_fly' ||
+    t === 'autoplay'
+  ) {
+    return 'card';
+  }
+  if (
+    t === 'trade' ||
+    t === 'trade_offer' ||
+    t === 'trade_accept' ||
+    t === 'sale_offer' ||
+    t === 'sale_accept' ||
+    t === 'sell'
+  ) {
+    return 'trade';
+  }
   if (text && (text.includes('+$') || text.includes('nhận $'))) return 'good';
   if (text && (text.includes('-$') || text.includes('phá sản') || text.includes('vào tù'))) return 'bad';
   return 'neutral';
@@ -94,19 +112,19 @@ function getSpecialNote(tile: TileDef): string {
     case 'go':
       return 'Đi qua / dừng: +$200';
     case 'community':
-      return 'Rút thẻ Khí Vận';
+      return 'Rút thẻ Khí Vận (16 lá chuẩn Hasbro)';
     case 'chance':
-      return 'Rút thẻ Cơ Hội';
+      return 'Rút thẻ Cơ Hội (16 lá chuẩn Hasbro)';
     case 'tax':
       return `Nộp thuế $${fmt(tile.taxAmount)}`;
     case 'jail':
-      return 'Ở tù / Thăm tù';
-    case 'freeparking':
-      return 'Đỗ xe miễn phí';
-    case 'gotojail':
-      return 'Vào thẳng tù (không +$200)';
+      return 'Nhà Tù / Thăm tù';
+    case 'airport':
+      return 'Bay bất kỳ ô nào lượt sau (qua GO +$200)';
+    case 'festival':
+      return 'Nhân tiền thuê 1 ô đất của bạn ×2→×5';
     default:
-      return '';
+      return tile.viLabel ?? '';
   }
 }
 
@@ -385,16 +403,15 @@ export function LogAndRulesSheet({
                     <th>3H</th>
                     <th>4H</th>
                     <th>KS</th>
-                    <th>Nhà</th>
-                    <th>Cầm</th>
-                    <th>Chuộc</th>
+                    <th>Xây</th>
+                    <th>Bán NH (50%)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredTiles.map((tile) => {
                     const color = tile.group ? GROUP_COLORS[tile.group] : '#d9cbb8';
                     const rents = tile.rents;
-                    const unmort = tile.mortgage ? getUnmortgageCost(tile) : null;
+                    const bankSell = tile.price ? Math.floor(tile.price / 2) : null;
                     return (
                       <tr
                         key={tile.index}
@@ -424,8 +441,7 @@ export function LogAndRulesSheet({
                             <td>${fmt(rents[4])}</td>
                             <td>${fmt(rents[5])}</td>
                             <td>${fmt(tile.houseCost)}</td>
-                            <td>${fmt(tile.mortgage)}</td>
-                            <td>${fmt(unmort)}</td>
+                            <td>${fmt(bankSell)}</td>
                           </>
                         ) : tile.type === 'railroad' ? (
                           <>
@@ -434,8 +450,7 @@ export function LogAndRulesSheet({
                               1–4 ga: $25 / $50 / $100 / $200
                             </td>
                             <td>—</td>
-                            <td>${fmt(tile.mortgage)}</td>
-                            <td>${fmt(unmort)}</td>
+                            <td>${fmt(bankSell)}</td>
                           </>
                         ) : tile.type === 'utility' ? (
                           <>
@@ -444,11 +459,10 @@ export function LogAndRulesSheet({
                               1 tiện ích: 4× • 2 tiện ích: 10× xúc xắc
                             </td>
                             <td>—</td>
-                            <td>${fmt(tile.mortgage)}</td>
-                            <td>${fmt(unmort)}</td>
+                            <td>${fmt(bankSell)}</td>
                           </>
                         ) : (
-                          <td colSpan={11} style={{ textAlign: 'left', color: 'var(--mp-muted)' }}>
+                          <td colSpan={10} style={{ textAlign: 'left', color: 'var(--mp-muted)' }}>
                             {getSpecialNote(tile)}
                           </td>
                         )}
@@ -468,80 +482,91 @@ export function LogAndRulesSheet({
               <ul>
                 <li>
                   Mỗi người chơi khởi đầu với <strong>$1,500</strong> và xuất phát tại ô{' '}
-                  <strong>GO</strong>.
+                  <strong>GO</strong>; mỗi lần đi qua hoặc dừng tại GO nhận ngay{' '}
+                  <strong>+$200</strong>.
                 </li>
                 <li>
-                  Mỗi lần đi qua hoặc dừng tại <strong>GO</strong> nhận ngay{' '}
-                  <strong>+$200</strong> từ ngân hàng.
+                  Giá đất, bảng tiền thuê và giá xây nhà giữ đúng chuẩn{' '}
+                  <strong>Hasbro C1009</strong> với giới hạn Ngân hàng <strong>32 nhà xanh</strong>{' '}
+                  và <strong>12 khách sạn đỏ</strong>.
                 </li>
                 <li>
-                  <strong>Thuế Thu Nhập (Income Tax):</strong> nộp cố định <strong>$200</strong>.{' '}
-                  <strong>Thuế Xa Xỉ (Luxury Tax):</strong> nộp <strong>$100</strong>.
+                  <strong>Thuế Thu Nhập:</strong> nộp <strong>$200</strong>.{' '}
+                  <strong>Thuế Xa Xỉ:</strong> nộp <strong>$100</strong>. Bộ bài gồm{' '}
+                  <strong>16 thẻ Cơ Hội</strong> và <strong>16 thẻ Khí Vận</strong> chuẩn.
                 </li>
               </ul>
             </div>
 
             <div className="mp-rule-doc-card">
-              <h4>🎲 Di chuyển &amp; Vào Tù (Jail)</h4>
-              <ul>
-                <li>
-                  Tung ra <strong>ĐÔI</strong> được đi tiếp; tung <strong>3 đôi liên tiếp</strong>{' '}
-                  phải vào tù ngay (không nhận $200).
-                </li>
-                <li>
-                  Ra tù bằng 3 cách: nộp phạt <strong>$50</strong>, dùng thẻ{' '}
-                  <strong>Miễn Tù</strong>, hoặc tung ra <strong>ĐÔI</strong> (tối đa 3 lượt; nếu
-                  hỏng lượt 3 bắt buộc nộp $50 và đi theo xúc xắc). Thoát tù bằng đôi{' '}
-                  <strong>không</strong> được tung thêm lượt.
-                </li>
-              </ul>
-            </div>
-
-            <div className="mp-rule-doc-card">
-              <h4>🏷️ Mua đất &amp; Đấu giá</h4>
+              <h4>🏠 Mua đất, Đấu giá &amp; Nâng cấp nhà</h4>
               <ul>
                 <li>
                   Dừng vào ô chưa có chủ: mua theo giá niêm yết hoặc từ chối để{' '}
-                  <strong>đấu giá công khai</strong> (giá khởi điểm $1, mọi người đều có thể trả
-                  giá kể cả người vừa từ chối).
+                  <strong>đấu giá công khai</strong> (khởi điểm $1, mọi người đều có thể tham gia).
                 </li>
                 <li>
-                  Sở hữu <strong>trọn bộ màu</strong> (chưa xây nhà): tiền thuê gốc tăng{' '}
-                  <strong>gấp đôi (2×)</strong> cho các ô chưa thế chấp trong bộ.
-                </li>
-              </ul>
-            </div>
-
-            <div className="mp-rule-doc-card">
-              <h4>🏠 Xây nhà &amp; Khách sạn</h4>
-              <ul>
-                <li>
-                  Ngân hàng có giới hạn đúng <strong>32 nhà xanh</strong> và{' '}
-                  <strong>12 khách sạn đỏ</strong> (khi hết phải chờ người khác bán).
+                  <strong>Nâng cấp nhà ngay:</strong> khi dừng ở ô đất của mình sẽ hiện bảng hỏi
+                  nâng cấp nhà / khách sạn ngay lập tức (có thể tắt luật xây tự do trong phòng chờ
+                  để chơi luật chỉ xây khi đủ bộ màu &amp; xây đều).
                 </li>
                 <li>
-                  Phải sở hữu trọn bộ màu, không ô nào đang thế chấp, và tuân thủ{' '}
-                  <strong>luật xây đều / bán đều</strong> (chênh lệch tối đa 1 nhà giữa các ô cùng
-                  màu). Bán nhà hoàn lại <strong>50%</strong> giá xây.
+                  Sở hữu <strong>trọn bộ màu</strong> (chưa xây nhà) giúp nhân đôi{' '}
+                  <strong>2× tiền thuê gốc</strong>.
                 </li>
               </ul>
             </div>
 
             <div className="mp-rule-doc-card">
-              <h4>🏦 Thế chấp, Giao dịch &amp; Phá sản</h4>
+              <h4>✈️ Sân Bay (#20) &amp; 🏆 Tổ Chức Giải Đấu (#30)</h4>
               <ul>
                 <li>
-                  Chỉ thế chấp được khi cả nhóm màu không có nhà. Khi chuộc lại phải trả{' '}
-                  <strong>tiền thế chấp + 10% lãi</strong> (làm tròn lên, VD: Park Place $175 →
-                  $193).
+                  <strong>Sân Bay (#20):</strong> dừng tại Sân Bay sẽ được chọn bay tới{' '}
+                  <strong>bất kỳ ô nào</strong> trên bàn cờ ở lượt kế tiếp (bay qua hoặc dừng tại GO
+                  vẫn nhận <strong>+$200</strong>).
                 </li>
                 <li>
-                  Chỉ giao dịch được các ô thuộc nhóm màu chưa xây nhà. Nhận ô đang thế chấp trong
-                  giao dịch phải đóng ngay <strong>10% lãi thế chấp</strong>.
+                  <strong>Tổ Chức Giải Đấu (#30):</strong> chọn 1 ô đất bạn đang sở hữu để tổ chức
+                  Giải Đấu, nhân tiền thuê lên <strong>×2 → ×3 → ×4 → ×5</strong> (tăng dần theo số
+                  lần tổ chức trong trận) cho tới khi có người khác tổ chức ở ô mới.
+                </li>
+              </ul>
+            </div>
+
+            <div className="mp-rule-doc-card">
+              <h4>🏷️ Bán nhà &amp; Rao bán (Không thế chấp)</h4>
+              <ul>
+                <li>
+                  Chế độ này <strong>không dùng thế chấp</strong>: khi cần tiền hoặc trả nợ, bạn bán
+                  lại nhà (<strong>50% giá xây</strong>) hoặc bán ô đất cùng nhà cho Ngân hàng (
+                  <strong>50% tổng giá trị</strong>).
                 </li>
                 <li>
-                  Không đủ tiền trả nợ sau khi bán nhà &amp; thế chấp hết tài sản sẽ{' '}
-                  <strong>phá sản</strong>. Người trụ lại cuối cùng là tỉ phú chiến thắng!
+                  Hoặc <strong>rao bán trực tiếp cho người chơi khác với giá tự chọn</strong> (giữ
+                  nguyên toàn bộ nhà/khách sạn đã xây và hiệu ứng Giải Đấu) cho tất cả mọi người
+                  hoặc một đối thủ cụ thể!
+                </li>
+                <li>
+                  Không đủ tiền trả nợ sau khi bán hết tài sản sẽ <strong>phá sản</strong>. Người
+                  trụ lại cuối cùng là tỉ phú chiến thắng!
+                </li>
+              </ul>
+            </div>
+
+            <div className="mp-rule-doc-card">
+              <h4>⏱️ Đếm ngược, Tự động chơi &amp; 🚔 Vào Tù (#10)</h4>
+              <ul>
+                <li>
+                  <strong>Đếm ngược &amp; Tự động chơi:</strong> mỗi hành động có thời gian giới hạn
+                  (mặc định <strong>25s</strong>); nếu hết giờ, nhân vật sẽ chuyển sang{' '}
+                  <strong>Tự Động Chơi (🤖 AUTO)</strong> cho tới khi bạn chạm để lấy lại quyền
+                  điều khiển.
+                </li>
+                <li>
+                  <strong>Vào Tù (#10):</strong> bị đưa vào tù khi tung <strong>3 đôi liên tiếp</strong>{' '}
+                  hoặc rút thẻ <strong>Vào Tù</strong>. Ra tù bằng cách nộp bảo lãnh{' '}
+                  <strong>$50</strong>, dùng thẻ <strong>Miễn Tù</strong>, hoặc tung{' '}
+                  <strong>ĐÔI</strong> (tối đa 3 lượt; trượt lượt 3 bắt buộc nộp $50).
                 </li>
               </ul>
             </div>

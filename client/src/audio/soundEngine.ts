@@ -36,6 +36,13 @@ export type SfxName =
   | 'victory'
   | 'zoomWhoosh'
   | 'tileTap'
+  | 'jailSlam'
+  | 'airportFly'
+  | 'festivalHost'
+  | 'upgrade'
+  | 'saleOffer'
+  | 'timerTick'
+  | 'autoPlay'
   | 'error';
 
 export interface SfxOptions {
@@ -431,12 +438,16 @@ class SoundEngine {
       const ctx = new AudioCtx();
 
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.setValueAtTime(-14, ctx.currentTime);
-      compressor.knee.setValueAtTime(16, ctx.currentTime);
-      compressor.ratio.setValueAtTime(3.6, ctx.currentTime);
-      compressor.attack.setValueAtTime(0.003, ctx.currentTime);
-      compressor.release.setValueAtTime(0.16, ctx.currentTime);
-      compressor.connect(ctx.destination);
+      compressor.threshold.setValueAtTime(-15, ctx.currentTime);
+      compressor.knee.setValueAtTime(12, ctx.currentTime);
+      compressor.ratio.setValueAtTime(6, ctx.currentTime);
+      compressor.attack.setValueAtTime(0.002, ctx.currentTime);
+      compressor.release.setValueAtTime(0.14, ctx.currentTime);
+
+      const masterTrim = ctx.createGain();
+      masterTrim.gain.setValueAtTime(0.9, ctx.currentTime);
+      compressor.connect(masterTrim);
+      masterTrim.connect(ctx.destination);
 
       const bgmFilter = ctx.createBiquadFilter();
       bgmFilter.type = 'lowpass';
@@ -458,8 +469,8 @@ class SoundEngine {
       );
       sfxGain.connect(compressor);
 
-      // Shared white-noise buffer (0.5s) for shakers, dice rattles, card flips, whooshes
-      const sampleCount = Math.floor(ctx.sampleRate * 0.5);
+      // Shared white-noise buffer (1.2s) for shakers, dice rattles, card flips, jet swooshes
+      const sampleCount = Math.floor(ctx.sampleRate * 1.2);
       const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < sampleCount; i++) {
@@ -839,13 +850,48 @@ class SoundEngine {
     }
 
     gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(peak, time + Math.min(attack, dur * 0.4));
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+    const safeAttack = Math.max(0.0018, Math.min(attack, dur * 0.4));
+    gain.gain.linearRampToValueAtTime(peak, time + safeAttack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + Math.max(safeAttack + 0.006, dur));
 
     osc.connect(gain);
     gain.connect(this.routePan(dest, pan));
     osc.start(time);
-    osc.stop(time + dur + 0.02);
+    osc.stop(time + Math.max(safeAttack + 0.006, dur) + 0.025);
+  }
+
+  private playWarmBrass(
+    dest: AudioNode,
+    freq: number,
+    time: number,
+    dur: number,
+    peak: number,
+    pan?: number,
+  ): void {
+    if (!this.ctx || peak <= 0.0001) return;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(Math.max(40, freq), time);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(Math.min(550, freq * 1.4), time);
+    filter.frequency.exponentialRampToValueAtTime(Math.min(2800, freq * 5.2), time + Math.min(0.06, dur * 0.35));
+    filter.frequency.exponentialRampToValueAtTime(Math.min(1700, freq * 3.1), time + dur);
+    filter.Q.setValueAtTime(1.1, time);
+
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(peak, time + Math.min(0.024, dur * 0.25));
+    gain.gain.setValueAtTime(peak * 0.85, time + Math.max(0.03, dur * 0.72));
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.routePan(dest, pan));
+    osc.start(time);
+    osc.stop(time + dur + 0.03);
   }
 
   private playMarimba(dest: AudioNode, freq: number, time: number, dur: number, peak: number, pan?: number): void {
@@ -920,6 +966,9 @@ class SoundEngine {
     if (!this.ctx || !this.noiseBuffer || peak <= 0.0001) return;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
+    if (dur > this.noiseBuffer.duration) {
+      src.loop = true;
+    }
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = filterType;
@@ -930,16 +979,16 @@ class SoundEngine {
     filter.Q.setValueAtTime(q, time);
 
     const gain = this.ctx.createGain();
-    const atk = attack ?? Math.min(0.004, dur * 0.3);
+    const atk = Math.max(0.002, attack ?? Math.min(0.005, dur * 0.3));
     gain.gain.setValueAtTime(0.0001, time);
     gain.gain.linearRampToValueAtTime(peak, time + atk);
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + Math.max(atk + 0.006, dur));
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(dest);
     src.start(time);
-    src.stop(time + dur + 0.02);
+    src.stop(time + Math.max(atk + 0.006, dur) + 0.025);
   }
 
   // ---------- SFX Player ----------
@@ -992,31 +1041,31 @@ class SoundEngine {
         const pitchMult = Math.pow(1.16, Math.min(idx, 4));
         const gainMult = Math.pow(0.74, Math.min(idx, 4));
         const pan = idx % 2 === 0 ? -0.18 : 0.18;
-        this.playTone(out, 'triangle', 460 * pitchMult, 165 * pitchMult, t, 0.068, 0.29 * v * gainMult, 0.001, pan);
-        this.playTone(out, 'sine', 1380 * pitchMult, 860 * pitchMult, t, 0.032, 0.13 * v * gainMult, 0.001, pan);
-        this.playNoiseBurst(out, t, 0.032, 2300 * pitchMult, 2.0, 0.16 * v * gainMult);
+        this.playTone(out, 'triangle', 460 * pitchMult, 165 * pitchMult, t, 0.068, 0.23 * v * gainMult, 0.002, pan);
+        this.playTone(out, 'sine', 1380 * pitchMult, 860 * pitchMult, t, 0.032, 0.11 * v * gainMult, 0.002, pan);
+        this.playNoiseBurst(out, t, 0.032, 2300 * pitchMult, 2.0, 0.13 * v * gainMult);
         break;
       }
 
       case 'diceLand': {
         // Two crisp staggered lacquer clacks on polished courtyard
-        this.playTone(out, 'triangle', 440, 170, t, 0.065, 0.27 * v, 0.001, -0.16);
-        this.playNoiseBurst(out, t, 0.032, 2000, 1.9, 0.15 * v);
-        this.playTone(out, 'triangle', 530, 210, t + 0.072, 0.058, 0.23 * v, 0.001, 0.16);
-        this.playNoiseBurst(out, t + 0.072, 0.028, 2400, 2.1, 0.12 * v);
-        this.playTone(out, 'sine', 720, 520, t + 0.13, 0.036, 0.11 * v, 0.001);
+        this.playTone(out, 'triangle', 440, 170, t, 0.065, 0.22 * v, 0.002, -0.16);
+        this.playNoiseBurst(out, t, 0.032, 2000, 1.9, 0.12 * v);
+        this.playTone(out, 'triangle', 530, 210, t + 0.072, 0.058, 0.19 * v, 0.002, 0.16);
+        this.playNoiseBurst(out, t + 0.072, 0.028, 2400, 2.1, 0.1 * v);
+        this.playTone(out, 'sine', 720, 520, t + 0.13, 0.036, 0.1 * v, 0.002);
         break;
       }
 
       case 'diceReveal': {
         // Dazzling bright arcade sparkle-chime burst when the total pops up
-        this.playTone(out, 'sine', 340, 680, t, 0.09, 0.18 * v, 0.002);
+        this.playTone(out, 'sine', 340, 680, t, 0.09, 0.15 * v, 0.003);
         const notes = opts?.isDouble
           ? ['G5', 'B5', 'D6', 'G6', 'B6', 'D7']
           : ['G5', 'B5', 'D6', 'G6'];
         notes.forEach((note, i) => {
           const pan = ((i % 2 === 0 ? -1 : 1) * 0.25);
-          this.playMusicBox(out, n(note), t + i * 0.038, 0.34, 0.2 * v, pan);
+          this.playMusicBox(out, n(note), t + i * 0.038, 0.34, 0.16 * v, pan);
         });
         break;
       }
@@ -1025,8 +1074,8 @@ class SoundEngine {
         const notes = ['C5', 'E5', 'G5', 'C6', 'E6', 'G6'];
         notes.forEach((note, i) => {
           const pan = (i - 2.5) * 0.14;
-          this.playXylophone(out, n(note), t + i * 0.048, 0.32, 0.18 * v, pan);
-          this.playMusicBox(out, n(note), t + i * 0.048 + 0.008, 0.38, 0.16 * v, -pan);
+          this.playXylophone(out, n(note), t + i * 0.048, 0.32, 0.15 * v, pan);
+          this.playMusicBox(out, n(note), t + i * 0.048 + 0.008, 0.36, 0.12 * v, -pan);
         });
         break;
       }
@@ -1177,10 +1226,10 @@ class SoundEngine {
 
       case 'auctionWin': {
         // Gavel double tap + cheerful fanfare
-        this.playTone(out, 'triangle', 340, 145, t, 0.055, 0.27 * v, 0.001);
-        this.playTone(out, 'triangle', 360, 155, t + 0.098, 0.055, 0.27 * v, 0.001);
+        this.playTone(out, 'triangle', 340, 145, t, 0.055, 0.22 * v, 0.002);
+        this.playTone(out, 'triangle', 360, 155, t + 0.098, 0.055, 0.22 * v, 0.002);
         ['C5', 'E5', 'G5', 'C6', 'E6'].forEach((note, i) => {
-          this.playMusicBox(out, n(note), t + 0.185 + i * 0.055, 0.38, 0.21 * v);
+          this.playMusicBox(out, n(note), t + 0.185 + i * 0.055, 0.38, 0.17 * v);
         });
         break;
       }
@@ -1260,18 +1309,140 @@ class SoundEngine {
           ['C6', 0.585, 0.78],
         ];
         seq.forEach(([note, off, dur]) => {
-          this.playXylophone(out, n(note), t + off, dur + 0.12, 0.25 * v);
-          this.playMusicBox(out, n(note) * 2, t + off + 0.01, dur + 0.22, 0.11 * v);
+          this.playXylophone(out, n(note), t + off, dur + 0.12, 0.2 * v);
+          this.playMusicBox(out, n(note) * 2, t + off + 0.01, dur + 0.22, 0.09 * v);
         });
         ['E5', 'G5', 'B5', 'E6', 'G6', 'C7'].forEach((note, i) => {
-          this.playMusicBox(out, n(note), t + 0.6 + i * 0.042, 0.78, 0.14 * v, (i - 2.5) * 0.14);
+          this.playMusicBox(out, n(note), t + 0.6 + i * 0.042, 0.76, 0.11 * v, (i - 2.5) * 0.14);
         });
         break;
       }
 
+      case 'jailSlam': {
+        // Dramatic heavy metallic iron gate clang + brief comical 2-tone police siren (wee-woo!)
+        this.playTone(out, 'triangle', 175, 68, t, 0.17, 0.22 * v, 0.002);
+        this.playTone(out, 'triangle', 415, 340, t, 0.22, 0.14 * v, 0.002, -0.14);
+        this.playTone(out, 'sine', 748, 690, t, 0.26, 0.11 * v, 0.002, 0.14);
+        this.playTone(out, 'sine', 1190, 1080, t, 0.18, 0.08 * v, 0.002);
+        this.playNoiseBurst(out, t, 0.095, 2550, 4.2, 0.14 * v, 'bandpass', 1400, 0.002);
+        // Secondary bolt lock clack
+        this.playTone(out, 'triangle', 520, 220, t + 0.095, 0.045, 0.13 * v, 0.002);
+        this.playNoiseBurst(out, t + 0.095, 0.032, 3100, 3.6, 0.075 * v);
+        // Comical brief 2-tone police siren ("wee-woo")
+        this.playTone(out, 'sine', 690, 950, t + 0.19, 0.145, 0.13 * v, 0.014, -0.12);
+        this.playTone(out, 'triangle', 690, 950, t + 0.19, 0.145, 0.045 * v, 0.014, -0.12);
+        this.playTone(out, 'sine', 950, 630, t + 0.34, 0.17, 0.12 * v, 0.012, 0.12);
+        this.playTone(out, 'triangle', 950, 630, t + 0.34, 0.17, 0.04 * v, 0.012, 0.12);
+        this.playTone(out, 'sine', 670, 910, t + 0.515, 0.11, 0.08 * v, 0.012, -0.08);
+        this.playTone(out, 'sine', 910, 600, t + 0.625, 0.14, 0.065 * v, 0.012, 0.08);
+        break;
+      }
+
+      case 'airportFly': {
+        // Cheerful 3-note airport boarding chime + airy jet takeoff swoosh
+        const chime: Array<[string, number, number]> = [
+          ['F5', 0.0, -0.18],
+          ['A5', 0.11, 0.0],
+          ['C6', 0.22, 0.18],
+        ];
+        chime.forEach(([note, off, pan]) => {
+          const f = n(note);
+          this.playMusicBox(out, f, t + off, 0.42, 0.16 * v, pan);
+          this.playTone(out, 'sine', f, f, t + off, 0.28, 0.07 * v, 0.004, pan);
+        });
+        // Airy jet takeoff swoosh (rising filtered noise + gentle turbine harmonic)
+        this.playNoiseBurst(out, t + 0.25, 0.72, 340, 1.45, 0.13 * v, 'bandpass', 2900, 0.16);
+        this.playNoiseBurst(out, t + 0.32, 0.6, 1300, 1.8, 0.06 * v, 'bandpass', 4600, 0.14);
+        this.playTone(out, 'sine', 270, 760, t + 0.28, 0.56, 0.055 * v, 0.14);
+        this.playMusicBox(out, n('F6'), t + 0.56, 0.38, 0.1 * v, 0.22);
+        break;
+      }
+
+      case 'festivalHost': {
+        // Bright brass stadium fanfare chord + shimmering sparkle cascade
+        const lead: Array<[string, number, number]> = [
+          ['G4', 0.0, 0.08],
+          ['C5', 0.085, 0.08],
+          ['E5', 0.17, 0.08],
+        ];
+        lead.forEach(([note, off, dur]) => {
+          this.playWarmBrass(out, n(note), t + off, dur + 0.04, 0.11 * v);
+        });
+        // Grand stadium brass chord
+        const chord: Array<[string, number]> = [
+          ['C5', -0.26],
+          ['E5', -0.09],
+          ['G5', 0.09],
+          ['C6', 0.26],
+        ];
+        chord.forEach(([note, pan]) => {
+          this.playWarmBrass(out, n(note), t + 0.255, 0.48, 0.085 * v, pan);
+          this.playXylophone(out, n(note), t + 0.255, 0.24, 0.08 * v, pan);
+        });
+        // Shimmering sparkle cascade
+        ['G5', 'C6', 'D6', 'E6', 'G6', 'B6', 'C7'].forEach((note, i) => {
+          const pan = -0.36 + (i / 6) * 0.72;
+          this.playMusicBox(out, n(note), t + 0.34 + i * 0.042, 0.44, 0.115 * v, pan);
+        });
+        break;
+      }
+
+      case 'upgrade': {
+        // Punchy double wooden-hammer knock + joyful ascending level-up chime
+        this.playTone(out, 'triangle', 330, 145, t, 0.05, 0.21 * v, 0.002, -0.1);
+        this.playNoiseBurst(out, t, 0.022, 2200, 2.3, 0.085 * v);
+        this.playTone(out, 'triangle', 405, 185, t + 0.088, 0.05, 0.22 * v, 0.002, 0.1);
+        this.playNoiseBurst(out, t + 0.088, 0.022, 2650, 2.3, 0.085 * v);
+        // Joyful ascending level-up chime
+        ['C5', 'E5', 'G5', 'B5', 'C6', 'E6'].forEach((note, i) => {
+          const pan = (i - 2.5) * 0.12;
+          this.playXylophone(out, n(note), t + 0.165 + i * 0.042, 0.26, 0.15 * v, pan);
+          if (i >= 3) {
+            this.playMusicBox(out, n(note), t + 0.175 + i * 0.042, 0.34, 0.11 * v, -pan);
+          }
+        });
+        break;
+      }
+
+      case 'saleOffer': {
+        // Crisp cash/shop bell "ting-ting!"
+        const hits: Array<[string, number, number, number]> = [
+          ['E6', 0.0, 0.32, -0.14],
+          ['G#6', 0.115, 0.44, 0.14],
+        ];
+        hits.forEach(([note, off, dur, pan]) => {
+          const f = n(note);
+          this.playNoiseBurst(out, t + off, 0.012, 5200, 3.0, 0.05 * v);
+          this.playTone(out, 'sine', f, f, t + off, dur, 0.17 * v, 0.002, pan);
+          this.playTone(out, 'sine', f * 2, f * 2, t + off, dur * 0.55, 0.075 * v, 0.002, pan);
+          this.playTone(out, 'sine', f * 2.756, f * 2.74, t + off, dur * 0.28, 0.045 * v, 0.002, pan);
+        });
+        break;
+      }
+
+      case 'timerTick': {
+        // Subtle clean crisp clock tick (alternates slight tick/tock pitch via opts.step)
+        const isTock = (opts?.step ?? 0) % 2 === 1;
+        const mult = isTock ? 0.88 : 1;
+        this.playTone(out, 'sine', 1640 * mult, 1100 * mult, t, 0.024, 0.11 * v, 0.002);
+        this.playNoiseBurst(out, t, 0.011, 4100 * mult, 3.8, 0.055 * v);
+        break;
+      }
+
+      case 'autoPlay': {
+        // Friendly soft robot 2-note chime
+        const f1 = n('E5');
+        const f2 = n('A5');
+        this.playTone(out, 'triangle', f1 * 0.94, f1, t, 0.11, 0.15 * v, 0.004, -0.12);
+        this.playTone(out, 'sine', f1 * 2, f1 * 2, t, 0.07, 0.055 * v, 0.003, -0.12);
+        this.playTone(out, 'triangle', f2 * 0.96, f2, t + 0.095, 0.18, 0.16 * v, 0.004, 0.12);
+        this.playMusicBox(out, f2, t + 0.1, 0.24, 0.1 * v, 0.12);
+        break;
+      }
+
       case 'error': {
-        this.playTone(out, 'triangle', 340, 275, t, 0.088, 0.19 * v, 0.0025);
-        this.playTone(out, 'triangle', 275, 215, t + 0.092, 0.125, 0.19 * v, 0.0025);
+        this.playTone(out, 'triangle', 340, 275, t, 0.088, 0.18 * v, 0.0025);
+        this.playTone(out, 'triangle', 275, 215, t + 0.092, 0.125, 0.18 * v, 0.0025);
         break;
       }
     }

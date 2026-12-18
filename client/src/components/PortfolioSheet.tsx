@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Minus, Plus, X } from 'lucide-react';
+import { Minus, Plus, Tag, X } from 'lucide-react';
 import type { GameAction, GameState, RuleCheck, TileGroup } from '@shared/types';
 import {
   GROUP_COLORS,
   GROUP_NAMES,
   GROUP_TILES,
   TILES,
-  getUnmortgageCost,
 } from '@shared/boardData.js';
 import {
   canBuildOn,
-  canMortgage,
   canSellOn,
-  canUnmortgage,
+  canSellPropertyToBank,
+  getEffectiveRent,
   getNetWorth,
+  getPropertyBankSellValue,
 } from '@shared/engine.js';
 import { MascotAvatar } from './MascotAvatar';
 import { soundEngine } from '../audio/soundEngine';
@@ -25,6 +25,7 @@ export interface PortfolioSheetProps {
   initialPlayerId?: string | null;
   onClose: () => void;
   onSelectTile: (tileIndex: number) => void;
+  onOpenSellOffer: (tileIndex: number) => void;
   onAction: (action: GameAction, actingPlayerId?: string) => void;
 }
 
@@ -46,7 +47,7 @@ function checkRule(res: RuleCheck): RuleCheck {
 }
 
 function fmt(amount: number | undefined): string {
-  return (amount ?? 0).toLocaleString('en-US');
+  return Math.round(amount ?? 0).toLocaleString('en-US');
 }
 
 export function PortfolioSheet({
@@ -56,15 +57,22 @@ export function PortfolioSheet({
   initialPlayerId,
   onClose,
   onSelectTile,
+  onOpenSellOffer,
   onAction,
 }: PortfolioSheetProps) {
   const [viewingId, setViewingId] = useState<string>(initialPlayerId || myPlayerId);
+  const [confirmBankTile, setConfirmBankTile] = useState<number | null>(null);
 
   useEffect(() => {
     if (open) {
       setViewingId(initialPlayerId || myPlayerId);
+      setConfirmBankTile(null);
     }
   }, [open, initialPlayerId, myPlayerId]);
+
+  useEffect(() => {
+    setConfirmBankTile(null);
+  }, [viewingId]);
 
   const player = useMemo(
     () => game.players.find((p) => p.id === viewingId) ?? game.players[0],
@@ -93,6 +101,8 @@ export function PortfolioSheet({
   const isOwnerMe = player.id === myPlayerId && !player.bankrupt;
   const netWorth = getNetWorth(game, player.id);
   const jailCount = player.jailCards?.length ?? 0;
+  const canCreateSale = isOwnerMe && game.phase !== 'auction' && game.phase !== 'finished';
+  const saleOffers = game.saleOffers ?? [];
 
   return (
     <div className="mp-overlay" onClick={onClose} role="dialog" aria-modal="true">
@@ -175,61 +185,113 @@ export function PortfolioSheet({
                     const tile = TILES[idx];
                     const prop = game.properties[idx];
                     const houses = prop?.houses ?? 0;
-                    const mortgaged = Boolean(prop?.mortgaged);
-                    const unmortCost = getUnmortgageCost(tile);
+                    const isFestival = game.festival?.tileIndex === idx;
+                    const festivalMult = isFestival ? (game.festival?.multiplier ?? 2) : 1;
+
+                    const effectiveRent = getEffectiveRent(game, idx);
+                    const rentLabel =
+                      tile.type === 'utility'
+                        ? `Thuê: ${(isFull ? 10 : 4) * festivalMult}×🎲`
+                        : `Thuê: $${fmt(effectiveRent)}`;
+
+                    const bankSellValue = getPropertyBankSellValue(game, idx);
                     const buildRes = isOwnerMe
                       ? checkRule(canBuildOn(game, myPlayerId, idx))
                       : { ok: false };
                     const sellRes = isOwnerMe
                       ? checkRule(canSellOn(game, myPlayerId, idx))
                       : { ok: false };
-                    const mortRes = isOwnerMe
-                      ? checkRule(canMortgage(game, myPlayerId, idx))
+                    const sellBankRes = isOwnerMe
+                      ? checkRule(canSellPropertyToBank(game, myPlayerId, idx))
                       : { ok: false };
-                    const unmortRes = isOwnerMe
-                      ? checkRule(canUnmortgage(game, myPlayerId, idx))
-                      : { ok: false };
+
+                    const activeOffer = saleOffers.find(
+                      (o) => o.tileIndex === idx && o.sellerId === player.id
+                    );
+                    const offerTargetName = activeOffer
+                      ? activeOffer.buyerId === 'all'
+                        ? 'Tất cả'
+                        : game.players.find((p) => p.id === activeOffer.buyerId)?.name ?? 'Đối thủ'
+                      : '';
+                    const isConfirmingBank = confirmBankTile === idx;
 
                     return (
                       <div
                         key={idx}
-                        className={`mp-prop-row ${mortgaged ? 'mp-prop-row--mort' : ''}`}
+                        className={`mp-prop-row ${isFestival ? 'mp-prop-row--festival' : ''}`}
                       >
-                        <button
-                          type="button"
-                          className="mp-prop-name-btn"
-                          onClick={() => {
-                            soundEngine.play('click');
-                            onSelectTile(idx);
-                          }}
-                        >
-                          <span className="mp-prop-name">
-                            <span
-                              className="mp-gdot"
-                              style={{ background: GROUP_COLORS[group] }}
-                            />
-                            <span className="mp-truncate">{tile.name}</span>
+                        <div className="mp-prop-top">
+                          <button
+                            type="button"
+                            className="mp-prop-name-btn"
+                            onClick={() => {
+                              soundEngine.play('click');
+                              onSelectTile(idx);
+                            }}
+                          >
+                            <span className="mp-prop-name">
+                              <span
+                                className="mp-gdot"
+                                style={{ background: GROUP_COLORS[group] }}
+                              />
+                              <span className="mp-truncate">{tile.name}</span>
+                              {isFestival && (
+                                <span className="mp-fest-tag mp-num">🏆 ×{festivalMult}</span>
+                              )}
+                            </span>
+                            <span className="mp-prop-sub mp-num">
+                              {houses > 0 && (
+                                <span
+                                  className="mp-houses-mini"
+                                  aria-label={houses === 5 ? '1 khách sạn' : `${houses} nhà`}
+                                >
+                                  {houses === 5 ? (
+                                    <span className="mp-h-pip mp-h-pip--hotel" />
+                                  ) : (
+                                    Array.from({ length: houses }).map((_, i) => (
+                                      <span key={i} className="mp-h-pip" />
+                                    ))
+                                  )}
+                                </span>
+                              )}
+                              {tile.houseCost ? (
+                                <span>Xây ${fmt(tile.houseCost)}</span>
+                              ) : (
+                                <span>Giá ${fmt(tile.price)}</span>
+                              )}
+                            </span>
+                          </button>
+
+                          <span
+                            className={`mp-rent-pill mp-num ${isFestival ? 'mp-rent-pill--fest' : ''}`}
+                          >
+                            {rentLabel}
                           </span>
-                          <span className="mp-prop-sub mp-num">
-                            {mortgaged && <span className="mp-mort-tag">THẾ CHẤP</span>}
-                            {houses > 0 && (
-                              <span className="mp-houses-mini" aria-label={houses === 5 ? '1 khách sạn' : `${houses} nhà`}>
-                                {houses === 5 ? (
-                                  <span className="mp-h-pip mp-h-pip--hotel" />
-                                ) : (
-                                  Array.from({ length: houses }).map((_, i) => (
-                                    <span key={i} className="mp-h-pip" />
-                                  ))
-                                )}
-                              </span>
+                        </div>
+
+                        {activeOffer && (
+                          <div className="mp-prop-sale-row">
+                            <span className="mp-truncate mp-num">
+                              🏷️ Đang rao bán ${fmt(activeOffer.price)} ({offerTargetName})
+                            </span>
+                            {isOwnerMe && (
+                              <button
+                                type="button"
+                                className="mp-mini-btn"
+                                style={{ height: 22, fontSize: 10.5, padding: '0 7px' }}
+                                onClick={() => {
+                                  soundEngine.play('click');
+                                  onAction(
+                                    { type: 'CANCEL_SALE_OFFER', offerId: activeOffer.id },
+                                    myPlayerId
+                                  );
+                                }}
+                              >
+                                Hủy rao
+                              </button>
                             )}
-                            {tile.houseCost ? (
-                              <span>Xây ${fmt(tile.houseCost)}</span>
-                            ) : (
-                              <span>Giá ${fmt(tile.price)}</span>
-                            )}
-                          </span>
-                        </button>
+                          </div>
+                        )}
 
                         {isOwnerMe && (
                           <div className="mp-prop-btns">
@@ -237,56 +299,95 @@ export function PortfolioSheet({
                               <>
                                 <button
                                   type="button"
-                                  className="mp-mini-btn mp-mini-btn--minus"
-                                  disabled={!sellRes.ok}
-                                  title={sellRes.reason || 'Bán nhà (+50% giá xây)'}
-                                  aria-label={`Bán nhà trên ${tile.name}`}
-                                  onClick={() => {
-                                    onAction({ type: 'SELL_HOUSE', tileIndex: idx }, myPlayerId);
-                                  }}
-                                >
-                                  <Minus size={13} strokeWidth={3} />
-                                </button>
-                                <button
-                                  type="button"
                                   className="mp-mini-btn mp-mini-btn--plus"
                                   disabled={!buildRes.ok}
                                   title={
                                     buildRes.reason ||
-                                    (houses === 4 ? 'Xây khách sạn' : `Xây nhà ($${fmt(tile.houseCost)})`)
+                                    (houses === 4
+                                      ? `Xây khách sạn ($${fmt(tile.houseCost)})`
+                                      : `Xây nhà ($${fmt(tile.houseCost)})`)
                                   }
                                   aria-label={`Xây nhà trên ${tile.name}`}
                                   onClick={() => {
+                                    setConfirmBankTile(null);
                                     onAction({ type: 'BUILD_HOUSE', tileIndex: idx }, myPlayerId);
                                   }}
                                 >
                                   <Plus size={13} strokeWidth={3} />
                                 </button>
+                                <button
+                                  type="button"
+                                  className="mp-mini-btn mp-mini-btn--minus"
+                                  disabled={!sellRes.ok || houses <= 0}
+                                  title={sellRes.reason || 'Bán 1 nhà (+50% giá xây)'}
+                                  aria-label={`Bán nhà trên ${tile.name}`}
+                                  onClick={() => {
+                                    setConfirmBankTile(null);
+                                    onAction({ type: 'SELL_HOUSE', tileIndex: idx }, myPlayerId);
+                                  }}
+                                >
+                                  <Minus size={13} strokeWidth={3} />
+                                </button>
                               </>
                             )}
-                            {mortgaged ? (
-                              <button
-                                type="button"
-                                className="mp-mini-btn mp-mini-btn--unmort mp-num"
-                                disabled={!unmortRes.ok}
-                                title={unmortRes.reason || `Chuộc lại $${fmt(unmortCost)}`}
-                                onClick={() => {
-                                  onAction({ type: 'UNMORTGAGE', tileIndex: idx }, myPlayerId);
-                                }}
-                              >
-                                Chuộc ${fmt(unmortCost)}
-                              </button>
+
+                            <button
+                              type="button"
+                              className="mp-mini-btn mp-mini-btn--sell"
+                              disabled={!canCreateSale}
+                              title="Rao bán tài sản này cho người chơi khác với giá tự chọn"
+                              onClick={() => {
+                                soundEngine.play('click');
+                                setConfirmBankTile(null);
+                                onOpenSellOffer(idx);
+                              }}
+                            >
+                              <Tag size={11} strokeWidth={2.8} />
+                              Rao bán
+                            </button>
+
+                            {isConfirmingBank ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="mp-mini-btn mp-mini-btn--bank-confirm mp-num"
+                                  disabled={!sellBankRes.ok}
+                                  onClick={() => {
+                                    setConfirmBankTile(null);
+                                    onAction(
+                                      { type: 'SELL_PROPERTY_BANK', tileIndex: idx },
+                                      myPlayerId
+                                    );
+                                  }}
+                                >
+                                  ✓ Bán +${fmt(bankSellValue)}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="mp-mini-btn"
+                                  onClick={() => {
+                                    soundEngine.play('click');
+                                    setConfirmBankTile(null);
+                                  }}
+                                >
+                                  Hủy
+                                </button>
+                              </>
                             ) : (
                               <button
                                 type="button"
-                                className="mp-mini-btn mp-mini-btn--mort mp-num"
-                                disabled={!mortRes.ok}
-                                title={mortRes.reason || `Thế chấp nhận $${fmt(tile.mortgage)}`}
+                                className="mp-mini-btn mp-mini-btn--bank mp-num"
+                                disabled={!sellBankRes.ok}
+                                title={
+                                  sellBankRes.reason ||
+                                  `Bán đất & nhà cho Ngân hàng thu về $${fmt(bankSellValue)} (50%)`
+                                }
                                 onClick={() => {
-                                  onAction({ type: 'MORTGAGE', tileIndex: idx }, myPlayerId);
+                                  soundEngine.play('click');
+                                  setConfirmBankTile(idx);
                                 }}
                               >
-                                Cầm +${fmt(tile.mortgage)}
+                                🏦 Bán NH +${fmt(bankSellValue)}
                               </button>
                             )}
                           </div>

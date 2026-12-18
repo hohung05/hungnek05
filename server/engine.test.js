@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+  AIRPORT_INDEX,
   BANK_HOTELS,
   BANK_HOUSES,
   BOARD_SIZE,
+  FESTIVAL_INDEX,
   GO_SALARY,
   INCOME_TAX,
   JAIL_FINE,
@@ -12,8 +14,6 @@ import {
   LUXURY_TAX,
   STARTING_CASH,
   TILES,
-  getMortgageInterest,
-  getUnmortgageCost,
   isOwnable,
 } from '../shared/boardData.js';
 import { CHANCE_CARDS, COMMUNITY_CARDS } from '../shared/cardsData.js';
@@ -32,17 +32,23 @@ import {
   sanitizeAvatar,
 } from '../shared/cosmetics.js';
 import {
+  DEFAULT_RULES,
   applyAction,
   calculateRent,
   canBuildOn,
   canMortgage,
   canSellOn,
+  canSellPropertyToBank,
+  canUnmortgage,
   chooseBotAction,
   createInitialGameState,
+  getEffectiveRent,
   getMaxLiquidationValue,
   getNetWorth,
+  getPropertyBankSellValue,
   hasFullGroup,
   tickAuction,
+  tickTurnTimer,
 } from '../shared/engine.js';
 import {
   createRoomController,
@@ -78,13 +84,15 @@ function mustApply(state, playerId, action, opts = {}) {
   return res.state;
 }
 
-describe('Board data — Hasbro Gaming Monopoly Classic C1009', () => {
-  it('has 40 indexed spaces and exact official constants', () => {
+describe('Board data — Hasbro Gaming Monopoly Classic C1009 + Airport & Festival corners', () => {
+  it('has 40 indexed spaces, exact official constants, and Airport/Festival corners', () => {
     assert.equal(TILES.length, BOARD_SIZE);
     assert.equal(BOARD_SIZE, 40);
     assert.equal(STARTING_CASH, 1500);
     assert.equal(GO_SALARY, 200);
     assert.equal(JAIL_INDEX, 10);
+    assert.equal(AIRPORT_INDEX, 20);
+    assert.equal(FESTIVAL_INDEX, 30);
     assert.equal(JAIL_FINE, 50);
     assert.equal(INCOME_TAX, 200);
     assert.equal(LUXURY_TAX, 100);
@@ -96,11 +104,21 @@ describe('Board data — Hasbro Gaming Monopoly Classic C1009', () => {
     });
     const ownables = TILES.filter(isOwnable);
     assert.equal(ownables.length, 28); // 22 streets + 4 RR + 2 utilities
+
+    // Corner upgrades
+    assert.equal(TILES[20].type, 'airport');
+    assert.equal(TILES[20].name, 'Sân Bay');
+    assert.equal(TILES[20].shortName, 'SÂN BAY');
+
+    assert.equal(TILES[30].type, 'festival');
+    assert.equal(TILES[30].name, 'Tổ Chức Giải Đấu');
+    assert.equal(TILES[30].shortName, 'GIẢI ĐẤU');
   });
 
-  it('matches official key prices, rents, taxes, and +10% unmortgage costs', () => {
+  it('preserves 100% exact Hasbro Classic C1009 prices, house costs, rents, and taxes', () => {
     assert.equal(TILES[1].name, 'Mediterranean Avenue');
     assert.equal(TILES[1].price, 60);
+    assert.equal(TILES[1].houseCost, 50);
     assert.deepEqual(TILES[1].rents, [2, 10, 30, 90, 160, 250]);
 
     assert.equal(TILES[3].name, 'Baltic Avenue');
@@ -112,29 +130,31 @@ describe('Board data — Hasbro Gaming Monopoly Classic C1009', () => {
 
     // Connecticut 2H = $100
     assert.equal(TILES[9].price, 120);
+    assert.equal(TILES[9].houseCost, 50);
     assert.equal(TILES[9].rents[2], 100);
 
     assert.equal(TILES[11].name, 'St. Charles Place');
     assert.equal(TILES[11].price, 140);
+    assert.equal(TILES[11].houseCost, 100);
     assert.deepEqual(TILES[11].rents, [10, 50, 150, 450, 625, 750]);
 
     assert.equal(TILES[24].name, 'Illinois Avenue');
     assert.equal(TILES[24].price, 240);
+    assert.equal(TILES[24].houseCost, 150);
     assert.deepEqual(TILES[24].rents, [20, 100, 300, 750, 925, 1100]);
 
-    // Park Place $350, mortgage $175 -> interest $18, unmortgage $193
+    // Park Place $350, houseCost $200
     assert.equal(TILES[37].price, 350);
-    assert.equal(getMortgageInterest(TILES[37]), 18);
-    assert.equal(getUnmortgageCost(TILES[37]), 193);
-
-    // Electric & Water $150, mortgage $75 -> interest $8, unmortgage $83
-    assert.equal(getMortgageInterest(TILES[12]), 8);
-    assert.equal(getUnmortgageCost(TILES[12]), 83);
-    assert.equal(getUnmortgageCost(TILES[28]), 83);
+    assert.equal(TILES[37].houseCost, 200);
 
     // Boardwalk $400, hotel $2000
     assert.equal(TILES[39].price, 400);
+    assert.equal(TILES[39].houseCost, 200);
     assert.equal(TILES[39].rents[5], 2000);
+
+    // Railroads $200, Utilities $150
+    for (const rr of [5, 15, 25, 35]) assert.equal(TILES[rr].price, 200);
+    for (const ut of [12, 28]) assert.equal(TILES[ut].price, 150);
   });
 });
 
@@ -184,8 +204,12 @@ describe('Movement, GO, Doubles, and Jail rules', () => {
   });
 
   it('sends player to Jail on 3 consecutive doubles without moving', () => {
-    let state = createInitialGameState(makePlayers(2), {}, { now: 1000, shuffleDecks: false });
-    // Put properties on 6, 12 owned by p1 to go straight to post_roll
+    let state = createInitialGameState(
+      makePlayers(2),
+      { freeBuild: false },
+      { now: 1000, shuffleDecks: false }
+    );
+    // Own 6 and 12 (not full set) so landing goes straight to post_roll
     state.properties[6].ownerId = 'p1';
     state.properties[12].ownerId = 'p1';
 
@@ -211,7 +235,7 @@ describe('Movement, GO, Doubles, and Jail rules', () => {
   });
 
   it('escaping Jail on doubles ends extra roll entitlement', () => {
-    let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
+    let state = createInitialGameState(makePlayers(2), { freeBuild: false }, { now: 1000 });
     state.players[0].position = JAIL_INDEX;
     state.players[0].inJail = true;
     state.properties[16].ownerId = 'p1';
@@ -236,21 +260,23 @@ describe('Movement, GO, Doubles, and Jail rules', () => {
     assert.equal(state.players[0].position, 15);
   });
 
-  it('enters debt on 3rd failed Jail roll if cash < $50, then moves when paid', () => {
+  it('enters debt on 3rd failed Jail roll if cash < $50, sells property to bank, then moves', () => {
     let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
     state.players[0].position = JAIL_INDEX;
     state.players[0].inJail = true;
     state.players[0].jailTurns = 2;
     state.players[0].cash = 20;
-    state.properties[1].ownerId = 'p1'; // mortgage = $30
+    state.properties[1].ownerId = 'p1'; // Bank sell value = $30
     state.properties[15].ownerId = 'p1';
 
     state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [2, 3] });
     assert.equal(state.phase, 'debt');
     assert.equal(state.pendingDebt.amount, 50);
 
-    state = mustApply(state, 'p1', { type: 'MORTGAGE', tileIndex: 1 });
+    state = mustApply(state, 'p1', { type: 'SELL_PROPERTY_BANK', tileIndex: 1 });
     assert.equal(state.players[0].cash, 50);
+    assert.equal(state.properties[1].ownerId, null);
+
     state = mustApply(state, 'p1', { type: 'PAY_DEBT' });
     assert.equal(state.players[0].inJail, false);
     assert.equal(state.players[0].cash, 0);
@@ -279,41 +305,179 @@ describe('Movement, GO, Doubles, and Jail rules', () => {
   });
 });
 
-describe('Rent, Building, Shortage, and Mortgage rules', () => {
-  it('doubles unimproved base rent for full set even when sibling is mortgaged', () => {
-    const state = createInitialGameState(makePlayers(2));
-    state.properties[1].ownerId = 'p1';
-    state.properties[3].ownerId = 'p1';
-    state.properties[3].mortgaged = true;
+describe('Corner Tile 20 — Airport (Sân Bay)', () => {
+  it('sets atAirport on landing (even on doubles), enters airport_select next turn, and pays +$200 when flying past GO', () => {
+    let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
+    state.players[0].position = 12;
 
-    assert.equal(hasFullGroup(state, 'p1', 'brown'), true);
-    assert.equal(calculateRent(state, 1, 0, 1), 4); // 2 * 2
-    assert.equal(calculateRent(state, 3, 0, 1), 0); // mortgaged tile pays $0
+    // Roll doubles [4, 4] -> Tile 20 (Airport): flight saved for NEXT turn, canRollAgain = false
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [4, 4], now: 2000 });
+    assert.equal(state.players[0].position, AIRPORT_INDEX);
+    assert.equal(state.players[0].atAirport, true);
+    assert.equal(state.canRollAgain, false);
+    assert.equal(state.phase, 'post_roll');
+    assert.ok(state.recentEvents.some((e) => e.kind === 'airport_ready'));
 
-    // Cannot build while sibling is mortgaged
-    assert.equal(canBuildOn(state, 'p1', 1).ok, false);
+    // End p1's turn, run p2's turn -> back to p1
+    state = mustApply(state, 'p1', { type: 'END_TURN' }, { now: 3000 });
+    state.properties[5].ownerId = 'p2';
+    state = mustApply(state, 'p2', { type: 'ROLL_DICE' }, { dice: [2, 3], now: 4000 });
+    state = mustApply(state, 'p2', { type: 'END_TURN' }, { now: 5000 });
+
+    // p1's turn starts directly in airport_select!
+    assert.equal(state.currentPlayerIndex, 0);
+    assert.equal(state.phase, 'airport_select');
+
+    // Cannot fly to Airport tile itself
+    assert.equal(applyAction(state, 'p1', { type: 'FLY_TO_TILE', tileIndex: 20 }).ok, false);
+
+    // Fly to Reading Railroad (#5 < 20) -> passes GO (+$200) and pays rent ($25) to p2!
+    const cashBefore = state.players[0].cash;
+    state = mustApply(state, 'p1', { type: 'FLY_TO_TILE', tileIndex: 5 }, { now: 6000 });
+    assert.equal(state.players[0].atAirport, false);
+    assert.equal(state.players[0].position, 5);
+    assert.equal(state.lastMove.reason, 'airport');
+    assert.equal(state.lastMove.passedGo, true);
+    assert.equal(state.players[0].cash, cashBefore + 200 - 25);
+    assert.ok(state.recentEvents.some((e) => e.kind === 'airport_fly'));
+    assert.ok(state.recentEvents.some((e) => e.kind === 'pass_go'));
+    assert.equal(state.phase, 'post_roll');
   });
 
-  it('enforces even building/selling and cannot mortgage group with houses', () => {
-    let state = createInitialGameState(makePlayers(2));
+  it('does not award GO salary when flying to tile > 20, and allows normal ROLL_DICE in airport_select', () => {
+    let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
+    state.players[0].position = AIRPORT_INDEX;
+    state.players[0].atAirport = true;
+    state.phase = 'airport_select';
+
+    // Branch A: Fly to Boardwalk (39 > 20) -> no +$200, enters buy_or_auction
+    const flew = mustApply(state, 'p1', { type: 'FLY_TO_TILE', tileIndex: 39 });
+    assert.equal(flew.players[0].position, 39);
+    assert.equal(flew.players[0].cash, 1500);
+    assert.equal(flew.lastMove.passedGo, false);
+    assert.equal(flew.phase, 'buy_or_auction');
+
+    // Branch B: Choose to ROLL_DICE instead of flying
+    const rolled = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 3] });
+    assert.equal(rolled.players[0].atAirport, false);
+    assert.equal(rolled.players[0].position, 24);
+    assert.equal(rolled.phase, 'buy_or_auction');
+  });
+});
+
+describe('Corner Tile 30 — Tổ Chức Giải Đấu (Festival)', () => {
+  it('goes to post_roll when landing with 0 properties', () => {
+    let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
+    state.players[0].position = 25;
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [2, 3] }); // tile 30
+    assert.equal(state.players[0].position, FESTIVAL_INDEX);
+    assert.equal(state.phase, 'post_roll');
+    assert.equal(state.festival, null);
+  });
+
+  it('escalates multiplier ×2 -> ×3 -> ×4 -> ×5 across hosts and multiplies rent until relocated or sold to bank', () => {
+    let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
+    state.properties[39].ownerId = 'p1'; // Boardwalk base rent $50
+    state.properties[5].ownerId = 'p2'; // Reading RR base rent $25
+
+    // 1st host (p1) -> ×2
+    state.players[0].position = 25;
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [2, 3] }); // 30
+    assert.equal(state.phase, 'festival_select');
+    // Cannot pick tile owned by p2
+    assert.equal(applyAction(state, 'p1', { type: 'SELECT_FESTIVAL_TILE', tileIndex: 5 }).ok, false);
+
+    state = mustApply(state, 'p1', { type: 'SELECT_FESTIVAL_TILE', tileIndex: 39 });
+    assert.equal(state.phase, 'post_roll');
+    assert.deepEqual(state.festival, {
+      tileIndex: 39,
+      hostPlayerId: 'p1',
+      multiplier: 2,
+      hostCount: 1,
+    });
+    assert.equal(calculateRent(state, 39, 0, 1), 100); // $50 * 2
+    assert.equal(getEffectiveRent(state, 39), 100);
+
+    // 2nd host (p2) -> moves festival to RR #5 with ×3!
+    state = mustApply(state, 'p1', { type: 'END_TURN' });
+    state.players[1].position = 26;
+    state = mustApply(state, 'p2', { type: 'ROLL_DICE' }, { dice: [1, 3] }); // 30
+    state = mustApply(state, 'p2', { type: 'SELECT_FESTIVAL_TILE', tileIndex: 5 });
+    assert.equal(state.festival.tileIndex, 5);
+    assert.equal(state.festival.multiplier, 3);
+    assert.equal(calculateRent(state, 39, 0, 1), 50); // Boardwalk back to normal
+    assert.equal(calculateRent(state, 5, 0, 1), 75); // $25 * 3
+
+    // 3rd host -> ×4, 4th host -> ×5, 5th host -> stays capped at ×5
+    state.phase = 'festival_select';
+    state = mustApply(state, 'p2', { type: 'SELECT_FESTIVAL_TILE', tileIndex: 5 });
+    assert.equal(state.festival.multiplier, 4);
+    state.phase = 'festival_select';
+    state = mustApply(state, 'p2', { type: 'SELECT_FESTIVAL_TILE', tileIndex: 5 });
+    assert.equal(state.festival.multiplier, 5);
+    state.phase = 'festival_select';
+    state = mustApply(state, 'p2', { type: 'SELECT_FESTIVAL_TILE', tileIndex: 5 });
+    assert.equal(state.festival.multiplier, 5);
+    assert.equal(getEffectiveRent(state, 5), 125); // $25 * 5
+
+    // Selling festival tile to Bank clears festival
+    state = mustApply(state, 'p2', { type: 'SELL_PROPERTY_BANK', tileIndex: 5 });
+    assert.equal(state.festival, null);
+  });
+});
+
+describe('Upgrade Prompt, Free Build vs Strict Hasbro Build, and Bank Shortage', () => {
+  it('freeBuild=true (default) opens upgrade_prompt when landing on own street and upgrades without full set', () => {
+    let state = createInitialGameState(makePlayers(2), {}, { now: 1000 });
+    assert.equal(state.rules.freeBuild, true);
+    assert.equal(DEFAULT_RULES.freeBuild, true);
+    state.properties[3].ownerId = 'p1'; // Baltic ($60, houseCost $50)
+
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 2] }); // tile 3
+    assert.equal(state.phase, 'upgrade_prompt');
+    assert.equal(state.pendingUpgradeTile, 3);
+    assert.equal(canBuildOn(state, 'p1', 3).ok, true);
+
+    state = mustApply(state, 'p1', { type: 'UPGRADE_PROPERTY' });
+    assert.equal(state.phase, 'post_roll');
+    assert.equal(state.pendingUpgradeTile, null);
+    assert.equal(state.properties[3].houses, 1);
+    assert.equal(state.players[0].cash, 1450);
+    assert.equal(state.bankHouses, 31);
+    assert.equal(getEffectiveRent(state, 3), 20); // Baltic 1H rent = $20
+
+    // Test SKIP_UPGRADE
+    state.players[0].position = 0;
+    state.phase = 'pre_roll';
+    state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 2] });
+    assert.equal(state.phase, 'upgrade_prompt');
+    state = mustApply(state, 'p1', { type: 'SKIP_UPGRADE' });
+    assert.equal(state.phase, 'post_roll');
+    assert.equal(state.pendingUpgradeTile, null);
+  });
+
+  it('freeBuild=false enforces strict Hasbro full-set + even building/selling', () => {
+    let state = createInitialGameState(makePlayers(2), { freeBuild: false });
     state.properties[1].ownerId = 'p1';
+    assert.equal(canBuildOn(state, 'p1', 1).ok, false);
+
+    // Complete brown set
     state.properties[3].ownerId = 'p1';
+    assert.equal(hasFullGroup(state, 'p1', 'brown'), true);
+    assert.equal(calculateRent(state, 1, 0, 1), 4); // 2x unimproved full set
 
     state = mustApply(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 1 });
     assert.equal(state.properties[1].houses, 1);
     assert.equal(state.bankHouses, 31);
 
-    // Cannot build second house on tile 1 before tile 3 has 1
+    // Cannot build 2nd house on tile 1 before tile 3 has 1
     assert.equal(canBuildOn(state, 'p1', 1).ok, false);
-    // Cannot mortgage tile 3 while tile 1 has a house
-    assert.equal(canMortgage(state, 'p1', 3).ok, false);
 
     state = mustApply(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 3 });
-    assert.equal(state.properties[3].houses, 1);
     state = mustApply(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 1 });
     assert.equal(state.properties[1].houses, 2);
 
-    // Must sell from tile 1 first (2 houses > 1 house)
+    // Must sell from tile 1 first (2 > 1)
     assert.equal(canSellOn(state, 'p1', 3).ok, false);
     assert.equal(canSellOn(state, 'p1', 1).ok, true);
     state = mustApply(state, 'p1', { type: 'SELL_HOUSE', tileIndex: 1 });
@@ -330,12 +494,10 @@ describe('Rent, Building, Shortage, and Mortgage rules', () => {
     state.properties[39].houses = 4;
     state.bankHouses = 0;
 
-    // House shortage blocks building a house on another group
     state.properties[1].ownerId = 'p1';
-    state.properties[3].ownerId = 'p1';
     assert.equal(canBuildOn(state, 'p1', 1).ok, false);
 
-    // Upgrading 4 -> hotel succeeds when bankHotels >= 1 and returns 4 houses
+    // Upgrading 4 -> hotel returns 4 houses to bank
     state = mustApply(state, 'p1', { type: 'BUILD_HOUSE', tileIndex: 37 });
     assert.equal(state.properties[37].houses, 5);
     assert.equal(state.bankHotels, 11);
@@ -353,6 +515,135 @@ describe('Rent, Building, Shortage, and Mortgage rules', () => {
     assert.equal(state.properties[37].houses, 4);
     assert.equal(state.bankHotels, 1);
     assert.equal(state.bankHouses, 0);
+  });
+});
+
+describe('No Mortgage, Direct Bank Sell, and Direct Player Sale Offers', () => {
+  it('rejects MORTGAGE and UNMORTGAGE cleanly', () => {
+    const state = createInitialGameState(makePlayers(2));
+    state.properties[1].ownerId = 'p1';
+    assert.equal(canMortgage().ok, false);
+    assert.equal(canUnmortgage().ok, false);
+    assert.equal(applyAction(state, 'p1', { type: 'MORTGAGE', tileIndex: 1 }).ok, false);
+    assert.equal(applyAction(state, 'p1', { type: 'UNMORTGAGE', tileIndex: 1 }).ok, false);
+  });
+
+  it('sells property + houses back to Bank at 50% and returns buildings', () => {
+    let state = createInitialGameState(makePlayers(2));
+    state.properties[39].ownerId = 'p1'; // Boardwalk $400, houseCost $200
+    state.properties[39].houses = 2; // 2 * $200 = $400 -> 50% = $200 + land $200 = $400
+    state.bankHouses = 30;
+
+    assert.equal(getPropertyBankSellValue(state, 39), 400);
+    assert.equal(canSellPropertyToBank(state, 'p1', 39).ok, true);
+
+    state = mustApply(state, 'p1', { type: 'SELL_PROPERTY_BANK', tileIndex: 39 });
+    assert.equal(state.properties[39].ownerId, null);
+    assert.equal(state.properties[39].houses, 0);
+    assert.equal(state.bankHouses, 32);
+    assert.equal(state.players[0].cash, 1900);
+  });
+
+  it('handles CREATE_SALE_OFFER -> BUY_SALE_OFFER with built houses & active festival intact, plus bot evaluation', () => {
+    let state = createInitialGameState(makePlayers(3), {}, { now: 1000 });
+    state.properties[24].ownerId = 'p1'; // Illinois ($240, houseCost $150)
+    state.properties[24].houses = 2;
+    state.festival = { tileIndex: 24, hostPlayerId: 'p1', multiplier: 2, hostCount: 1 };
+
+    // Create open sale offer to 'all' for $450 (below fair value ~ $240*1.28 + 2*150*0.9 + 240*0.35 = $661)
+    state = mustApply(state, 'p1', {
+      type: 'CREATE_SALE_OFFER',
+      tileIndex: 24,
+      buyerId: 'all',
+      price: 450,
+    });
+    assert.equal(state.saleOffers.length, 1);
+    assert.equal(state.saleOffers[0].houses, 2);
+    assert.ok(state.recentEvents.some((e) => e.kind === 'sale_offer'));
+
+    // Bot p2 evaluates fair offer -> chooses BUY_SALE_OFFER!
+    const botBuy = chooseBotAction(state, 'p2');
+    assert.equal(botBuy?.type, 'BUY_SALE_OFFER');
+
+    state = mustApply(state, 'p2', botBuy);
+    assert.equal(state.saleOffers.length, 0);
+    assert.equal(state.properties[24].ownerId, 'p2');
+    assert.equal(state.properties[24].houses, 2); // Houses stay intact!
+    assert.equal(state.festival?.hostPlayerId, 'p2'); // Festival stays intact & updates host!
+    assert.equal(state.players[0].cash, 1950);
+    assert.equal(state.players[1].cash, 1050);
+    assert.ok(state.recentEvents.some((e) => e.kind === 'sale_accept'));
+
+    // Overpriced offer ($1300 for $60 Mediterranean) -> bot declines!
+    state.properties[1].ownerId = 'p1';
+    state = mustApply(state, 'p1', {
+      type: 'CREATE_SALE_OFFER',
+      tileIndex: 1,
+      buyerId: 'all',
+      price: 1300,
+    });
+    const offerId = state.saleOffers[0].id;
+    const botDecline = chooseBotAction(state, 'p2');
+    assert.deepEqual(botDecline, { type: 'DECLINE_SALE_OFFER', offerId });
+    state = mustApply(state, 'p2', botDecline);
+    assert.equal(state.saleOffers.length, 1);
+    assert.deepEqual(state.saleOffers[0].declinedBy, ['p2']);
+
+    // Once p3 also declines, open offer is removed
+    state = mustApply(state, 'p3', { type: 'DECLINE_SALE_OFFER', offerId });
+    assert.equal(state.saleOffers.length, 0);
+
+    // Test CANCEL_SALE_OFFER
+    state = mustApply(state, 'p1', {
+      type: 'CREATE_SALE_OFFER',
+      tileIndex: 1,
+      buyerId: 'p2',
+      price: 80,
+    });
+    const cancelId = state.saleOffers[0].id;
+    state = mustApply(state, 'p1', { type: 'CANCEL_SALE_OFFER', offerId: cancelId });
+    assert.equal(state.saleOffers.length, 0);
+  });
+});
+
+describe('Turn Countdown Timer & Auto-Play', () => {
+  it('sets actionDeadline with grace after moves, triggers autoPlay on timeout, and restores manual control seamlessly', () => {
+    let state = createInitialGameState(
+      makePlayers(2),
+      { turnSeconds: 20 },
+      { now: 10_000 }
+    );
+    assert.equal(state.actionActorId, 'p1');
+    assert.equal(state.actionDurationMs, 20_000);
+    assert.equal(state.actionDeadline, 30_000);
+
+    // Before expiry: no change
+    assert.equal(tickTurnTimer(state, 29_999).changed, false);
+
+    // At expiry: p1 switches to autoPlay = true and immediately takes 1 action (ROLL_DICE)
+    const expired = tickTurnTimer(state, 30_000);
+    assert.equal(expired.changed, true);
+    assert.equal(expired.state.players[0].autoPlay, true);
+    assert.equal(expired.state.actionDeadline, null);
+    assert.ok(expired.state.recentEvents.some((e) => e.kind === 'autoplay'));
+    assert.notEqual(expired.state.phase, 'pre_roll'); // Bot rolled dice!
+
+    // Sending ANY manual action turns autoPlay back off and refreshes timer!
+    let nextState = expired.state;
+    nextState.phase = 'pre_roll';
+    nextState = mustApply(nextState, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 2], now: 40_000 });
+    assert.equal(nextState.players[0].autoPlay, false);
+    // Moved -> 20_000 + 2_400 grace = 22_400
+    assert.equal(nextState.actionDeadline, 62_400);
+
+    // Manual SET_AUTOPLAY on & off
+    nextState = mustApply(nextState, 'p1', { type: 'SET_AUTOPLAY', enabled: true }, { now: 45_000 });
+    assert.equal(nextState.players[0].autoPlay, true);
+    assert.equal(nextState.actionDeadline, null);
+
+    nextState = mustApply(nextState, 'p1', { type: 'SET_AUTOPLAY', enabled: false }, { now: 46_000 });
+    assert.equal(nextState.players[0].autoPlay, false);
+    assert.equal(nextState.actionDeadline, 66_000);
   });
 });
 
@@ -436,7 +727,6 @@ describe('Chance & Community Chest special cards', () => {
     state = mustApply(state, 'p1', { type: 'ROLL_DICE' }, { dice: [1, 2] }); // 36
     state = mustApply(state, 'p1', { type: 'ACK_CARD' });
     assert.equal(state.players[0].position, 5);
-    // +$200 GO, -$100 (2x $50 RR rent)
     assert.equal(state.players[0].cash, 1600);
     assert.equal(state.players[1].cash, 1600);
   });
@@ -463,10 +753,9 @@ describe('Chance & Community Chest special cards', () => {
 });
 
 describe('Trades', () => {
-  it('swaps cash, properties, and jail card, charging 10% interest on mortgaged tiles', () => {
+  it('swaps cash, properties, and jail card cleanly with zero mortgage fees', () => {
     let state = createInitialGameState(makePlayers(2));
-    state.properties[37].ownerId = 'p1'; // Park Place, mortgage $175 -> 10% = $18
-    state.properties[37].mortgaged = true;
+    state.properties[37].ownerId = 'p1';
     state.properties[12].ownerId = 'p2';
     state.players[0].jailCards.push('chance');
 
@@ -490,20 +779,19 @@ describe('Trades', () => {
     assert.deepEqual(state.players[0].jailCards, []);
     assert.deepEqual(state.players[1].jailCards, ['chance']);
     assert.equal(state.players[0].cash, 1400);
-    assert.equal(state.players[1].cash, 1500 + 100 - 18); // $1,582
+    assert.equal(state.players[1].cash, 1600);
   });
 
-  it('blocks trading any property in a color group with houses', () => {
-    const state = createInitialGameState(makePlayers(2));
+  it('blocks multi-item trade of a built property (direct sale handles properties with houses)', () => {
+    const state = createInitialGameState(makePlayers(2), { freeBuild: true });
     state.properties[1].ownerId = 'p1';
-    state.properties[3].ownerId = 'p1';
     state.properties[1].houses = 1;
 
     const res = applyAction(state, 'p1', {
       type: 'PROPOSE_TRADE',
       toId: 'p2',
       offerCash: 0,
-      offerTiles: [3],
+      offerTiles: [1],
       offerJailCards: 0,
       requestCash: 100,
       requestTiles: [],
@@ -514,7 +802,7 @@ describe('Trades', () => {
 });
 
 describe('Debt, Bankruptcy, and Win Detection', () => {
-  it('handles bankruptcy to player (sells houses at 50%, transfers tiles/cash/jail cards, charges 10% interest)', () => {
+  it('handles bankruptcy to player (sells houses at 50%, transfers tiles/cash/jail cards cleanly)', () => {
     let state = createInitialGameState(makePlayers(3));
     state.players[0].cash = 10;
     state.players[0].jailCards.push('community');
@@ -523,10 +811,9 @@ describe('Debt, Bankruptcy, and Win Detection', () => {
     state.properties[1].houses = 1; // houseCost $50 -> sells for $25
     state.bankHouses = 31;
     state.properties[12].ownerId = 'p1';
-    state.properties[12].mortgaged = true; // interest = $8
 
-    assert.equal(getMaxLiquidationValue(state, 'p1'), 10 + 25 + 30 + 30);
-    assert.equal(getNetWorth(state, 'p1'), 10 + 60 + 60 + 50 + 75);
+    assert.equal(getMaxLiquidationValue(state, 'p1'), 10 + 30 + 25 + 30 + 75);
+    assert.equal(getNetWorth(state, 'p1'), 10 + 60 + 60 + 50 + 150);
 
     // Put p1 in debt of $2000 to p2
     state.properties[37].ownerId = 'p2';
@@ -546,18 +833,18 @@ describe('Debt, Bankruptcy, and Win Detection', () => {
     assert.equal(state.properties[3].ownerId, 'p2');
     assert.equal(state.properties[12].ownerId, 'p2');
     assert.deepEqual(state.players[1].jailCards, ['community']);
-    // p2 gained $10 cash + $25 house proceeds - $8 mortgage interest
-    assert.equal(state.players[1].cash, 1500 + 10 + 25 - 8);
+    // p2 gained $10 cash + $25 house proceeds (0 mortgage fee)
+    assert.equal(state.players[1].cash, 1500 + 10 + 25);
     assert.equal(state.phase, 'pre_roll');
     assert.equal(state.currentPlayerIndex, 1);
   });
 
-  it('handles bankruptcy to bank: clears mortgages, queues auctions, detects winner when 1 left', () => {
+  it('handles bankruptcy to bank: clears festival, queues auctions, detects winner when 1 left', () => {
     let state = createInitialGameState(makePlayers(3));
     state.players[0].cash = 5;
     state.properties[1].ownerId = 'p1';
-    state.properties[1].mortgaged = true;
     state.properties[3].ownerId = 'p1';
+    state.festival = { tileIndex: 1, hostPlayerId: 'p1', multiplier: 2, hostCount: 1 };
     state.players[0].position = 1;
 
     // Land on Income Tax (4) -> $200 debt to bank
@@ -567,7 +854,7 @@ describe('Debt, Bankruptcy, and Win Detection', () => {
 
     assert.equal(state.players[0].bankrupt, true);
     assert.equal(state.properties[1].ownerId, null);
-    assert.equal(state.properties[1].mortgaged, false);
+    assert.equal(state.festival, null);
     assert.equal(state.phase, 'auction');
     assert.equal(state.auction.tileIndex, 1);
 
@@ -594,12 +881,16 @@ describe('Debt, Bankruptcy, and Win Detection', () => {
 });
 
 describe('Bot AI & RoomController sanity', () => {
-  it('runs 150 steps with 3 bots without throwing or getting stuck', () => {
+  it('runs 250 steps with 3 bots across Airport, Festival, Upgrade Prompt, and Auctions without getting stuck', () => {
     const rng = makeSeededRng(2026);
     let now = 10_000;
-    let state = createInitialGameState(makePlayers(3, true), { fastStart: true }, { rng, now });
+    let state = createInitialGameState(
+      makePlayers(3, true),
+      { fastStart: true, freeBuild: true },
+      { rng, now }
+    );
 
-    for (let step = 0; step < 150; step++) {
+    for (let step = 0; step < 250; step++) {
       if (state.phase === 'finished') break;
       now += 500;
       const tick = tickAuction(state, now);
@@ -613,7 +904,7 @@ describe('Bot AI & RoomController sanity', () => {
         if (p.bankrupt) continue;
         const action = chooseBotAction(state, p.id);
         if (action) {
-          const res = applyAction(state, p.id, action, { rng, now });
+          const res = applyAction(state, p.id, action, { rng, now, isAutoPlay: true });
           assert.equal(
             res.ok,
             true,
@@ -630,7 +921,33 @@ describe('Bot AI & RoomController sanity', () => {
     assert.ok(state.turnNumber > 10 || state.phase === 'finished');
   });
 
-  it('manages room lifecycle, distinct ring colors, and host transfer', () => {
+  it('caps bot spontaneous post_roll freeBuild builds on single unmonopolized streets at 2 houses and >= $450 reserve', () => {
+    let state = createInitialGameState(makePlayers(2, true), { freeBuild: true }, { now: 1000 });
+    state.phase = 'post_roll';
+    state.players[0].cash = 1500;
+    state.properties[1].ownerId = 'p1'; // Single brown street (not full set), houseCost $50
+
+    // Builds 1st and 2nd house, then ends turn instead of spamming to Hotel
+    let act1 = chooseBotAction(state, 'p1');
+    assert.deepEqual(act1, { type: 'BUILD_HOUSE', tileIndex: 1 });
+    state = mustApply(state, 'p1', act1, { isAutoPlay: true });
+    assert.equal(state.properties[1].houses, 1);
+
+    let act2 = chooseBotAction(state, 'p1');
+    assert.deepEqual(act2, { type: 'BUILD_HOUSE', tileIndex: 1 });
+    state = mustApply(state, 'p1', act2, { isAutoPlay: true });
+    assert.equal(state.properties[1].houses, 2);
+
+    let act3 = chooseBotAction(state, 'p1');
+    assert.deepEqual(act3, { type: 'END_TURN' });
+
+    // Respects $450 cash reserve on unmonopolized single street
+    state.properties[1].houses = 0;
+    state.players[0].cash = 480; // 480 - 50 = 430 < 450 -> should NOT build
+    assert.deepEqual(chooseBotAction(state, 'p1'), { type: 'END_TURN' });
+  });
+
+  it('manages room lifecycle, new rules, distinct ring colors, and host transfer', () => {
     const code = generateRoomCode(new Set(['ABCDEF']));
     assert.equal(code.length, 6);
 
@@ -638,10 +955,13 @@ describe('Bot AI & RoomController sanity', () => {
     ctrl.joinPlayer({ playerId: 'h1', name: 'Host', avatar: DEFAULT_AVATAR });
     ctrl.joinPlayer({ playerId: 'h2', name: 'Guest', avatar: DEFAULT_AVATAR });
     ctrl.addBot('h1');
+    ctrl.updateRules('h1', { freeBuild: false, turnSeconds: 30 });
 
     const s1 = ctrl.getState();
     assert.equal(s1.hostId, 'h1');
     assert.equal(s1.lobbyPlayers.length, 3);
+    assert.equal(s1.rules.freeBuild, false);
+    assert.equal(s1.rules.turnSeconds, 30);
     const rings = new Set(s1.lobbyPlayers.map((p) => p.avatar.ringColor));
     assert.equal(rings.size, 3);
 

@@ -226,7 +226,7 @@
   flex-shrink: 0;
 }
 
-.mpb-plaque-pot {
+.mpb-plaque-fest {
   padding: 1px 7px;
   border-radius: 999px;
   background: linear-gradient(180deg, #ffe066 0%, #f59f00 100%);
@@ -235,6 +235,7 @@
   font-weight: 900;
   white-space: nowrap;
   border: 1px solid #fff3b0;
+  box-shadow: 0 0 10px rgba(255, 208, 60, 0.55);
 }
 
 .mpb-whisper {
@@ -303,6 +304,186 @@
     inset 0 1.5px 0 rgba(255, 255, 255, 0.62),
     0 3px 0 #8a4f00,
     0 0 14px rgba(255, 206, 68, 0.52);
+}
+
+.mpb-cam-dollar {
+  font-family: var(--mpb-font-display);
+  font-size: 17px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+/* Realistic 1.8s Jail Slam Alert Overlay */
+.mpb-jail-slam-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 12, 24, 0.48);
+  animation: mpbJailOverlayLife 1.85s ease forwards;
+  cursor: pointer;
+}
+
+.mpb-jail-siren-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: mpbSirenFlash 0.36s steps(2, end) infinite;
+}
+
+.mpb-jail-bars-curtain {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  animation: mpbBarsSlamDown 0.42s cubic-bezier(0.22, 1.32, 0.36, 1) forwards;
+}
+
+.mpb-jail-bars-grid {
+  flex: 1;
+  display: flex;
+  justify-content: space-evenly;
+  align-items: stretch;
+  padding: 0 14px;
+}
+
+.mpb-iron-bar {
+  width: 14px;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    #1e293b 0%,
+    #475569 24%,
+    #cbd5e1 44%,
+    #64748b 68%,
+    #0f172a 100%
+  );
+  box-shadow:
+    3px 0 10px rgba(0, 0, 0, 0.65),
+    -1px 0 3px rgba(255, 255, 255, 0.14);
+}
+
+.mpb-jail-crossbar {
+  height: 18px;
+  width: 100%;
+  background: linear-gradient(180deg, #64748b 0%, #1e293b 45%, #0f172a 100%);
+  border-top: 2px solid rgba(203, 213, 225, 0.55);
+  border-bottom: 2px solid rgba(2, 6, 23, 0.9);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+}
+
+.mpb-jail-crossbar--top {
+  margin-top: 28px;
+}
+
+.mpb-jail-crossbar--bot {
+  margin-bottom: 28px;
+}
+
+.mpb-jail-slam-card {
+  position: relative;
+  z-index: 3;
+  width: min(86%, 306px);
+  padding: 0 16px 16px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.96) 0%, rgba(10, 14, 28, 0.98) 100%);
+  border: 3px solid #facc15;
+  box-shadow:
+    0 8px 0 #1e293b,
+    0 0 28px rgba(239, 68, 68, 0.52),
+    0 18px 42px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  animation: mpbJailCardPop 0.44s cubic-bezier(0.28, 1.38, 0.48, 1) forwards;
+}
+
+.mpb-jail-tape-banner {
+  width: calc(100% + 32px);
+  padding: 7px 14px;
+  text-align: center;
+  background: repeating-linear-gradient(
+    -45deg,
+    #facc15 0px,
+    #facc15 12px,
+    #111827 12px,
+    #111827 24px
+  );
+  border-bottom: 2.5px solid #0f172a;
+}
+
+.mpb-jail-tape-banner span {
+  display: inline-block;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: #111827;
+  color: #fde047;
+  font-family: var(--mpb-font-display);
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  border: 1.5px solid #facc15;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.7);
+}
+
+.mpb-jail-slam-mugshot {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 35%, #334155 0%, #0f172a 100%);
+  border: 2.5px solid #94a3b8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.mpb-mugshot-bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: space-evenly;
+  pointer-events: none;
+}
+
+.mpb-mugshot-bars span {
+  width: 3.5px;
+  height: 100%;
+  background: linear-gradient(90deg, #1e293b 0%, #cbd5e1 48%, #0f172a 100%);
+  box-shadow: 1px 0 3px rgba(0, 0, 0, 0.65);
+}
+
+.mpb-mugshot-bars--lg span {
+  width: 4.5px;
+}
+
+.mpb-jail-slam-name {
+  font-family: var(--mpb-font-display);
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.1;
+}
+
+.mpb-jail-slam-reason {
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.24);
+  border: 1.5px solid rgba(252, 165, 165, 0.65);
+  color: #fecaca;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
 }
 
 /* Projected 3D-to-2D mascot anchors (60fps rAF style.transform) */
@@ -1432,6 +1613,608 @@
   font-weight: 900;
 }
 
+.mpb-bot-chip--auto {
+  background: rgba(250, 204, 21, 0.25);
+  border-color: rgba(250, 204, 21, 0.8);
+  color: #fef08a;
+}
+
+/* ==========================================================================
+   4B. TURN COUNTDOWN BAR, AUTO-PLAY BANNER & V2 SPECIAL DOCK CARDS
+   ========================================================================== */
+
+.mpb-turn-timer {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 392px;
+  margin: 0 auto;
+  padding: 4px 10px 5px;
+  border-radius: 13px;
+  background: linear-gradient(180deg, rgba(10, 52, 66, 0.88) 0%, rgba(6, 30, 40, 0.94) 100%);
+  border: 1.5px solid rgba(255, 219, 120, 0.62);
+  box-shadow: 0 4px 12px rgba(4, 22, 30, 0.34);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mpb-turn-timer.is-warn {
+  border-color: #fbbf24;
+}
+
+.mpb-turn-timer.is-urgent {
+  border-color: #ff6b81;
+  background: linear-gradient(180deg, rgba(104, 18, 38, 0.92) 0%, rgba(62, 9, 22, 0.96) 100%);
+  animation: mpbTimerUrgentPulse 0.7s ease-in-out infinite;
+}
+
+.mpb-turn-timer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff8df;
+  line-height: 1.1;
+}
+
+.mpb-turn-timer-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.92;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mpb-turn-timer-sec {
+  font-family: var(--mpb-font-display);
+  font-size: 12px;
+  font-weight: 900;
+  color: #8ff7b7;
+  flex-shrink: 0;
+}
+
+.mpb-turn-timer.is-warn .mpb-turn-timer-sec {
+  color: #fde047;
+}
+
+.mpb-turn-timer.is-urgent .mpb-turn-timer-sec {
+  color: #ff99ac;
+}
+
+.mpb-turn-timer-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.38);
+  overflow: hidden;
+}
+
+.mpb-turn-timer-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8 0%, #4ade80 100%);
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.65);
+  transition: width 120ms linear;
+}
+
+.mpb-turn-timer.is-warn .mpb-turn-timer-fill {
+  background: linear-gradient(90deg, #f59e0b 0%, #fde047 100%);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.7);
+}
+
+.mpb-turn-timer.is-urgent .mpb-turn-timer-fill {
+  background: linear-gradient(90deg, #ff3b5c 0%, #ff8fa3 100%);
+  box-shadow: 0 0 10px rgba(255, 59, 92, 0.85);
+}
+
+/* Auto-Play Active Banner */
+.mpb-autoplay-banner {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 392px;
+  margin: 0 auto;
+  padding: 7px 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: linear-gradient(180deg, #fde047 0%, #f59e0b 100%);
+  border: 2px solid #fffbeb;
+  color: #3a1d00;
+  font-family: var(--mpb-font-display);
+  font-size: 12.5px;
+  font-weight: 800;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.65),
+    0 3px 0 #92400e,
+    0 8px 18px rgba(4, 22, 32, 0.42);
+  cursor: pointer;
+  animation: mpbBuyPop 220ms ease both;
+}
+
+.mpb-autoplay-banner:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #92400e;
+}
+
+/* Realistic Mini Prison Cell ActionDock Card */
+.mpb-prison-card {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 400px;
+  margin: 0 auto;
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.96) 0%, rgba(15, 23, 42, 0.98) 100%);
+  border: 2.5px solid #94a3b8;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.22),
+    0 5px 0 #020617,
+    0 14px 30px rgba(2, 6, 23, 0.58);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: mpbBuyPop 240ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+
+.mpb-prison-hazard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 11px;
+  background: repeating-linear-gradient(
+    -45deg,
+    #facc15 0px,
+    #facc15 10px,
+    #1e293b 10px,
+    #1e293b 20px
+  );
+  border-bottom: 2px solid #0f172a;
+}
+
+.mpb-prison-hazard > span:first-child {
+  padding: 1.5px 10px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #fde047;
+  font-family: var(--mpb-font-display);
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  border: 1.5px solid #facc15;
+}
+
+.mpb-prison-siren-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.5);
+}
+
+.mpb-prison-siren-dots i {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.mpb-prison-siren-dots i.is-red {
+  background: #ef4444;
+  box-shadow: 0 0 8px #ef4444;
+  animation: mpbSirenDot 0.55s ease-in-out infinite alternate;
+}
+
+.mpb-prison-siren-dots i.is-blue {
+  background: #3b82f6;
+  box-shadow: 0 0 8px #3b82f6;
+  animation: mpbSirenDot 0.55s ease-in-out 0.275s infinite alternate;
+}
+
+.mpb-prison-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px 6px;
+}
+
+.mpb-prison-mugshot {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  border-radius: 13px;
+  background: radial-gradient(circle at 50% 35%, #334155 0%, #0f172a 100%);
+  border: 2px solid #94a3b8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.mpb-prison-info {
+  flex: 1;
+  min-width: 0;
+  color: #f8fafc;
+}
+
+.mpb-prison-name {
+  font-family: var(--mpb-font-display);
+  font-size: 14px;
+  font-weight: 800;
+  color: #fde68a;
+  line-height: 1.15;
+}
+
+.mpb-prison-desc {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: rgba(226, 232, 240, 0.9);
+  line-height: 1.28;
+  margin-top: 2px;
+}
+
+.mpb-prison-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  padding: 4px 8px 9px;
+}
+
+.mpb-prison-actions > .mpb-jbtn {
+  min-width: 0;
+  padding: 6px 5px;
+  gap: 4px;
+  font-size: 11.5px;
+  letter-spacing: 0;
+}
+
+/* House Upgrade Popup Comparison Strip */
+.mpb-upgrade-compare {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mpb-upgrade-stage {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 13px;
+  background: linear-gradient(180deg, #fffdf8 0%, #f9eac7 100%);
+  border: 1.8px solid #d9b263;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.mpb-upgrade-stage.is-next {
+  background: linear-gradient(180deg, #fffbe6 0%, #ffe89e 100%);
+  border-color: #e09100;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.28);
+}
+
+.mpb-upgrade-stage-lbl {
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--mpb-ink-soft);
+}
+
+.mpb-upgrade-stage.is-next .mpb-upgrade-stage-lbl {
+  color: #8a4200;
+}
+
+.mpb-upgrade-stage-icon {
+  min-height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mpb-upgrade-stage-rent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mpb-font-display);
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--mpb-ink);
+}
+
+.mpb-upgrade-stage.is-next .mpb-upgrade-stage-rent {
+  color: #137a3e;
+}
+
+.mpb-upgrade-fest-tag {
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe066 0%, #f59f00 100%);
+  color: #3a2214;
+  font-size: 10px;
+  font-weight: 900;
+  border: 1px solid #fff3b0;
+}
+
+.mpb-upgrade-arrow {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffd43b 0%, #f08c00 100%);
+  color: #3a1d00;
+  border: 2px solid #fff5c2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 0 #8a4b00;
+}
+
+/* Airport Boarding Pass Card (Sky-Blue) */
+.mpb-airport-card {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 404px;
+  margin: 0 auto;
+  padding: 9px 10px 10px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(12, 74, 110, 0.94) 0%, rgba(7, 41, 68, 0.97) 100%);
+  border: 2.5px solid #7dd3fc;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.34),
+    0 5px 0 #082f49,
+    0 14px 30px rgba(4, 24, 38, 0.56);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #f0f9ff;
+  animation: mpbBuyPop 240ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+
+.mpb-airport-head,
+.mpb-festival-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mpb-airport-title,
+.mpb-festival-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mpb-font-display);
+  font-size: 14.5px;
+  font-weight: 900;
+  color: #ffffff;
+  min-width: 0;
+}
+
+.mpb-airport-roll-btn,
+.mpb-festival-skip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1.5px solid rgba(255, 255, 255, 0.36);
+  color: #fffdf5;
+  font-family: var(--mpb-font-display);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mpb-airport-roll-btn:active,
+.mpb-festival-skip-btn:active {
+  transform: scale(0.95);
+}
+
+.mpb-airport-hint,
+.mpb-festival-hint {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(224, 242, 254, 0.92);
+  line-height: 1.28;
+}
+
+.mpb-airport-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding-bottom: 1px;
+}
+
+.mpb-air-chip {
+  padding: 3.5px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1.5px solid rgba(186, 230, 253, 0.35);
+  color: #e0f2fe;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mpb-air-chip.is-active {
+  background: #38bdf8;
+  border-color: #e0f2fe;
+  color: #082f49;
+}
+
+.mpb-air-chip--gold {
+  background: linear-gradient(180deg, #ffe066 0%, #f59f00 100%);
+  border-color: #fff7cc;
+  color: #3a1d00;
+}
+
+.mpb-air-chip--mint {
+  background: linear-gradient(180deg, #52e38f 0%, #16a34a 100%);
+  border-color: #bbf7d0;
+  color: #ffffff;
+}
+
+.mpb-dest-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 1px 2px;
+}
+
+.mpb-dest-empty {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(224, 242, 254, 0.8);
+  padding: 6px 4px;
+}
+
+.mpb-dest-pill,
+.mpb-fest-pill {
+  flex-shrink: 0;
+  min-width: 114px;
+  max-width: 152px;
+  padding: 6px 9px;
+  border-radius: 13px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, #e0f2fe 100%);
+  border: 1.8px solid #7dd3fc;
+  box-shadow: 0 2.5px 0 rgba(7, 41, 68, 0.72);
+  color: #0f172a;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 90ms ease;
+}
+
+.mpb-dest-pill.is-mine {
+  background: linear-gradient(180deg, #fefce8 0%, #fde68a 100%);
+  border-color: #f59e0b;
+}
+
+.mpb-dest-pill:active,
+.mpb-fest-pill:active {
+  transform: translateY(2px);
+}
+
+.mpb-dest-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mpb-dest-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  flex-shrink: 0;
+}
+
+.mpb-dest-name {
+  font-family: var(--mpb-font-display);
+  font-size: 12px;
+  font-weight: 800;
+  color: #1e293b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.mpb-dest-idx {
+  font-size: 9.5px;
+  font-weight: 900;
+  color: #64748b;
+  flex-shrink: 0;
+}
+
+.mpb-dest-sub {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #0369a1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Festival Championship Card (Golden) */
+.mpb-festival-card {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 404px;
+  margin: 0 auto;
+  padding: 9px 10px 10px;
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(120, 53, 15, 0.95) 0%, rgba(69, 26, 3, 0.98) 100%);
+  border: 2.5px solid #ffd43b;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 248, 196, 0.36),
+    0 5px 0 #451a03,
+    0 0 22px rgba(255, 200, 48, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #fffbeb;
+  animation: mpbBuyPop 240ms cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+
+.mpb-festival-hint {
+  color: rgba(254, 243, 199, 0.92);
+}
+
+.mpb-fest-pill {
+  background: linear-gradient(180deg, #fffdf5 0%, #fef0b8 100%);
+  border-color: #f59e0b;
+  box-shadow: 0 2.5px 0 #78350f;
+}
+
+.mpb-fest-pill.is-hosted {
+  border-color: #fde047;
+  box-shadow: 0 0 12px rgba(253, 224, 71, 0.5), 0 2.5px 0 #78350f;
+}
+
+.mpb-fest-houses {
+  font-size: 10px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.mpb-fest-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #78350f;
+}
+
+.mpb-fest-jump strong {
+  font-family: var(--mpb-font-display);
+  font-size: 13px;
+  color: #b45309;
+}
+
 .mpb-wait-status {
   font-size: 11.5px;
   font-weight: 700;
@@ -1528,6 +2311,15 @@
     from 0deg,
     rgba(110, 208, 255, 0.42) 0deg 12deg,
     rgba(110, 208, 255, 0) 12deg 24deg
+  );
+}
+
+.mpb-modal-sunburst--jail {
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(239, 68, 68, 0.42) 0deg 12deg,
+    rgba(59, 130, 246, 0.36) 12deg 24deg,
+    rgba(0, 0, 0, 0) 24deg 36deg
   );
 }
 
@@ -1751,8 +2543,16 @@
 .mpb-deed-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
+  gap: 6px;
   padding-top: 2px;
+}
+
+.mpb-deed-actions > .mpb-jbtn {
+  min-width: 0;
+  padding: 6px 6px;
+  gap: 4px;
+  font-size: 11.5px;
+  letter-spacing: 0;
 }
 
 .mpb-deed-hint {
@@ -1760,6 +2560,96 @@
   font-size: 11px;
   font-weight: 800;
   color: var(--mpb-ink-muted);
+}
+
+.mpb-deed-festival-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #ffe875 0%, #f59f00 100%);
+  border: 2px solid #fff7cc;
+  color: #3a1d00;
+  font-family: var(--mpb-font-display);
+  font-size: 12px;
+  font-weight: 900;
+  text-align: center;
+  box-shadow: 0 3px 0 #92400e;
+}
+
+.mpb-deed-festival-now {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: #fef3c7;
+  border: 1.5px solid #f59e0b;
+  color: #78350f;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.mpb-deed-offer-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: #e0f2fe;
+  border: 1.5px solid #38bdf8;
+  font-size: 12px;
+  font-weight: 800;
+  color: #0c4a6e;
+}
+
+.mpb-deed-offer-cancel {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f43f5e;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.mpb-rent-row-boost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mpb-rent-base-strike {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--mpb-ink-muted);
+  text-decoration: line-through;
+}
+
+.mpb-rent-row-val--fest {
+  color: #b45309;
+}
+
+.mpb-deed-confirm-box {
+  padding: 9px 10px;
+  border-radius: 14px;
+  background: #fff1f2;
+  border: 1.8px solid #fb7185;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mpb-deed-confirm-msg {
+  font-size: 12px;
+  font-weight: 800;
+  color: #881337;
+  text-align: center;
+  line-height: 1.35;
 }
 
 /* Card Reveal Modal */
@@ -1782,6 +2672,48 @@
 
 .mpb-card-modal--community {
   background: linear-gradient(180deg, #8fd3ff 0%, #2b8be6 55%, #124d94 100%);
+}
+
+.mpb-card-modal--jail {
+  background: linear-gradient(180deg, #475569 0%, #1e293b 55%, #0f172a 100%);
+  box-shadow:
+    0 9px 0 #020617,
+    0 0 28px rgba(239, 68, 68, 0.45),
+    0 24px 48px rgba(3, 18, 26, 0.65);
+}
+
+.mpb-card-modal--jail .mpb-card-ribbon {
+  background: linear-gradient(180deg, #ef4444 0%, #991b1b 100%);
+  border-color: #facc15;
+}
+
+.mpb-card-emblem--jail {
+  background: linear-gradient(180deg, #334155 0%, #0f172a 100%);
+  border-color: #facc15;
+}
+
+.mpb-card-jail-badge {
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: #111827;
+  border: 1.5px solid #facc15;
+  color: #fde047;
+  font-family: var(--mpb-font-display);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+}
+
+.mpb-card-free-badge {
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: #dcfce7;
+  border: 1.5px solid #22c55e;
+  color: #166534;
+  font-family: var(--mpb-font-display);
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
 }
 
 .mpb-card-ribbon {
@@ -2180,6 +3112,69 @@
     width: 32px;
     height: 32px;
   }
+
+  .mpb-cam-dollar {
+    font-size: 15px;
+  }
+
+  .mpb-turn-timer {
+    padding: 3px 9px 4px;
+  }
+
+  .mpb-turn-timer-head {
+    font-size: 10.5px;
+  }
+
+  .mpb-autoplay-banner {
+    padding: 5.5px 12px;
+    font-size: 11.5px;
+  }
+
+  .mpb-prison-body {
+    padding: 6px 9px 5px;
+    gap: 8px;
+  }
+
+  .mpb-prison-mugshot {
+    width: 46px;
+    height: 46px;
+  }
+
+  .mpb-prison-actions {
+    padding: 3px 7px 8px;
+    gap: 4px;
+  }
+
+  .mpb-prison-actions > .mpb-jbtn {
+    padding: 5px 4px;
+    gap: 3px;
+    font-size: 10.8px;
+  }
+
+  .mpb-airport-card,
+  .mpb-festival-card {
+    padding: 7px 8px 8px;
+    gap: 4px;
+  }
+
+  .mpb-airport-title,
+  .mpb-festival-title {
+    font-size: 13.5px;
+  }
+
+  .mpb-dest-pill,
+  .mpb-fest-pill {
+    min-width: 104px;
+    padding: 5px 8px;
+  }
+
+  .mpb-upgrade-stage {
+    padding: 4px 6px;
+  }
+
+  .mpb-upgrade-stage-rent {
+    font-size: 14.5px;
+  }
 }
 
 @media (max-width: 385px), (max-height: 700px) {
@@ -2213,6 +3208,23 @@
 
   .mpb-orb-spacer {
     min-width: 84px;
+  }
+
+  .mpb-prison-actions {
+    gap: 4px;
+    padding: 3px 6px 8px;
+  }
+
+  .mpb-prison-actions > .mpb-jbtn {
+    padding: 5px 4px;
+    gap: 3px;
+    font-size: 10.8px;
+  }
+
+  .mpb-deed-actions > .mpb-jbtn {
+    padding: 5.5px 5px;
+    gap: 3px;
+    font-size: 11px;
   }
 }
 
@@ -2375,5 +3387,72 @@
   100% {
     transform: translateY(105dvh) rotate(540deg);
     opacity: 0;
+  }
+}
+
+@keyframes mpbBarsSlamDown {
+  0% {
+    transform: translateY(-102%);
+    opacity: 0.4;
+  }
+  68% {
+    transform: translateY(2%);
+    opacity: 1;
+  }
+  84% {
+    transform: translateY(-1.5%);
+  }
+  100% {
+    transform: translateY(0%);
+    opacity: 1;
+  }
+}
+
+@keyframes mpbJailCardPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) translateY(16px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.04) translateY(-2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes mpbJailOverlayLife {
+  0% { opacity: 0; }
+  8% { opacity: 1; }
+  84% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes mpbSirenFlash {
+  0% {
+    box-shadow:
+      inset 0 0 46px rgba(239, 68, 68, 0.72),
+      inset 0 0 18px rgba(239, 68, 68, 0.48);
+  }
+  50% {
+    box-shadow:
+      inset 0 0 46px rgba(59, 130, 246, 0.72),
+      inset 0 0 18px rgba(59, 130, 246, 0.48);
+  }
+}
+
+@keyframes mpbSirenDot {
+  0% { opacity: 0.35; transform: scale(0.85); }
+  100% { opacity: 1; transform: scale(1.18); }
+}
+
+@keyframes mpbTimerUrgentPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 rgba(255, 59, 92, 0.3), 0 4px 12px rgba(4, 22, 30, 0.34);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(255, 59, 92, 0.75), 0 4px 12px rgba(4, 22, 30, 0.34);
   }
 }

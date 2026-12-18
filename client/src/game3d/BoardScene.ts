@@ -1,7 +1,16 @@
 import * as THREE from 'three';
-import { JAIL_INDEX } from '@shared/boardData.js';
+import {
+  AIRPORT_INDEX,
+  GROUP_COLORS,
+  GROUP_TILES,
+  JAIL_INDEX,
+  TILES,
+  UTILITY_MULTIPLIERS,
+  isOwnable,
+} from '@shared/boardData.js';
 import { CARDS_BY_ID } from '@shared/cardsData.js';
 import { getRingColor } from '@shared/cosmetics.js';
+import { getEffectiveRent } from '@shared/engine.js';
 import type {
   CardDeck,
   GameEvent,
@@ -20,12 +29,17 @@ import {
 import { disposeTextureCache } from './textures';
 import {
   createWorldEnvironment,
+  type PriceDisplayMode,
   type TileHighlightMode,
   type WorldEnvironment,
 } from './environment';
 import { createBuildingManager, type BuildingManager } from './buildings';
 import { createDicePair, type DicePair } from './dice3d';
-import { createEffectsManager, type EffectsManager } from './effects';
+import {
+  createEffectsManager,
+  type EffectsManager,
+  type SpotlightInfo,
+} from './effects';
 import {
   createMascotRig,
   getAvatarKey,
@@ -39,7 +53,18 @@ export interface DiceRevealInfo {
   isDouble: boolean;
 }
 
-export type BoardAudioEvent = 'build' | 'diceBounce' | 'hop';
+export type SpecialSfxKind = 'airportFly' | 'festivalHost' | 'jailSlam' | 'upgrade';
+
+export type BoardAudioEvent =
+  | 'build'
+  | 'diceBounce'
+  | 'hop'
+  | SpecialSfxKind;
+
+export interface JailSlamInfo {
+  playerId: string;
+  reason: string;
+}
 
 export interface ScreenPoint {
   x: number;
@@ -49,6 +74,7 @@ export interface ScreenPoint {
 export interface BoardSceneOptions {
   container: HTMLElement;
   onSelectTile?: (tileIndex: number) => void;
+  onQuickSelectTile?: (tileIndex: number) => void;
   onDiceBounce?: (bounceIndex: number) => void;
   onDiceReveal?: (info: DiceRevealInfo) => void;
   onHopStep?: (step: number, tileIndex: number) => void;
@@ -56,6 +82,8 @@ export interface BoardSceneOptions {
     event: BoardAudioEvent,
     payload?: { step?: number; isHotel?: boolean }
   ) => void;
+  onSpecialSfx?: (kind: SpecialSfxKind) => void;
+  onJailSlam?: (info: JailSlamInfo) => void;
   onCameraModeChange?: (mode: 'auto' | 'manual') => void;
   onAnimatingChange?: (animating: boolean) => void;
   onFrameProject?: (
@@ -85,14 +113,22 @@ const CAM_FWD_X = -Math.SQRT1_2;
 const CAM_FWD_Z = -Math.SQRT1_2;
 
 const IDLE_FACE_YAW = Math.PI / 4; // Face mascots toward camera while standing idle
-const OVERVIEW_MARGIN_PORTRAIT = 1.04;
-const OVERVIEW_MARGIN_WIDE = 1.08;
+const OVERVIEW_MARGIN_PORTRAIT = 0.99;
+const OVERVIEW_MARGIN_WIDE = 1.04;
 const INTRO_DURATION = 1.1;
 const TAP_MOVE_PX = 7;
 const DOUBLE_TAP_MS = 290;
 const DOUBLE_TAP_PX = 30;
 const PAN_CLAMP_RADIUS = 7.6;
 const MASCOT_BASE_SCALE = 0.84;
+
+// Cinematic pacing constants
+const DICE_SETTLE_DELAY_MS = 480;
+const HOP_STEP_SEC = 0.185;
+const MAX_LONG_JUMP_SEC = 2.2;
+const LAND_SETTLE_DELAY_MS = 460;
+const AIRPORT_FLIGHT_SEC = 1.15;
+const AIRPORT_ARC_HEIGHT = 4.8;
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -114,6 +150,156 @@ function resolveDeckFromEvent(ev: GameEvent, game: GameState | null): CardDeck {
   return 'community';
 }
 
+function getTileAccentHex(tileIndex: number): string {
+  const tile = TILES[tileIndex];
+  if (!tile) return '#ffd43b';
+  if (tile.group && GROUP_COLORS[tile.group]) return GROUP_COLORS[tile.group];
+  switch (tile.type) {
+    case 'go':
+      return '#ef4444';
+    case 'jail':
+      return '#64748b';
+    case 'airport':
+      return '#38bdf8';
+    case 'festival':
+      return '#f59e0b';
+    case 'chance':
+      return '#f7941d';
+    case 'community':
+      return '#38a3f1';
+    case 'tax':
+      return '#e11d48';
+    default:
+      return '#ffd43b';
+  }
+}
+
+function getUtilityFactor(game: GameState, ownerId: string): number {
+  const ownedCount = GROUP_TILES.utility.filter(
+    (idx) => game.properties[idx]?.ownerId === ownerId
+  ).length;
+  return UTILITY_MULTIPLIERS[Math.max(0, Math.min(1, ownedCount - 1))] ?? 4;
+}
+
+function buildSpotlightInfo(game: GameState, tileIndex: number): SpotlightInfo | undefined {
+  const tile = TILES[tileIndex];
+  if (!tile) return undefined;
+
+  const prop = game.properties[tileIndex];
+  const festival = game.festival;
+  const isFest = Boolean(festival && festival.tileIndex === tileIndex);
+  const festMult = isFest && festival ? festival.multiplier : 1;
+  let accentHex = getTileAccentHex(tileIndex);
+
+  if (isOwnable(tile)) {
+    if (prop?.ownerId) {
+      const owner = game.players.find((p) => p.id === prop.ownerId);
+      if (owner) {
+        accentHex = getRingColor(owner.avatar.ringColor).hex;
+      }
+      const valueText =
+        tile.type === 'utility'
+          ? `THUÊ ${getUtilityFactor(game, prop.ownerId) * festMult}× 🎲`
+          : `THUÊ $${getEffectiveRent(game, tileIndex).toLocaleString('en-US')}`;
+      const tierTag =
+        prop.houses === 5
+          ? '🏨 KS'
+          : prop.houses > 0
+            ? `🏠 ${prop.houses} NHÀ`
+            : '';
+      const subParts: string[] = [];
+      if (isFest) subParts.push(`🏆 ×${festMult} GIẢI ĐẤU`);
+      if (tierTag) subParts.push(tierTag);
+      if (owner?.name) subParts.push(owner.name);
+      return {
+        title: tile.name.toUpperCase(),
+        valueText,
+        accentHex: isFest ? '#ffd43b' : accentHex,
+        subText: subParts.join(' • '),
+      };
+    }
+
+    return {
+      title: tile.name.toUpperCase(),
+      valueText: `$${(tile.price ?? 0).toLocaleString('en-US')}`,
+      accentHex,
+      subText:
+        typeof tile.houseCost === 'number'
+          ? `MUA ĐẤT • XÂY $${tile.houseCost}`
+          : 'CHƯA CÓ CHỦ',
+    };
+  }
+
+  switch (tile.type) {
+    case 'go':
+      return {
+        title: 'XUẤT PHÁT • GO',
+        valueText: '+$200',
+        accentHex: '#ef4444',
+        subText: 'THƯỞNG KHI ĐI QUA',
+      };
+    case 'tax':
+      return {
+        title: (tile.viLabel ?? tile.name).toUpperCase(),
+        valueText: `-$${(tile.taxAmount ?? 0).toLocaleString('en-US')}`,
+        accentHex: '#e11d48',
+        subText: 'NỘP NGÂN HÀNG',
+      };
+    case 'airport':
+      return {
+        title: '✈️ SÂN BAY QUỐC TẾ',
+        valueText: 'BAY TỰ DO',
+        accentHex: '#38bdf8',
+        subText: 'CHỌN MỌI Ô LƯỢT SAU',
+      };
+    case 'festival':
+      return {
+        title: '🏆 TỔ CHỨC GIẢI ĐẤU',
+        valueText: `×${Math.min(5, (game.festivalHostCount ?? 0) + 2)} TIỀN THUÊ`,
+        accentHex: '#f59e0b',
+        subText: 'CHỌN 1 Ô ĐẤT CỦA BẠN',
+      };
+    case 'jail':
+      return {
+        title: '🚔 TRẠI GIAM #10',
+        valueText: 'BẢO LÃNH $50',
+        accentHex: '#64748b',
+        subText: 'GHÉ THĂM / TÙ',
+      };
+    case 'chance':
+      return {
+        title: 'CƠ HỘI • CHANCE',
+        valueText: 'RÚT THẺ ?',
+        accentHex: '#f7941d',
+        subText: '16 THẺ HASBRO',
+      };
+    case 'community':
+      return {
+        title: 'KHÍ VẬN • CHEST',
+        valueText: 'RÚT THẺ',
+        accentHex: '#38a3f1',
+        subText: '16 THẺ HASBRO',
+      };
+    default:
+      return undefined;
+  }
+}
+
+function extractJailReason(events: GameEvent[]): string {
+  const jailEv = events.find((e) => e.kind === 'jail');
+  if (jailEv?.text) {
+    const lower = jailEv.text.toLowerCase();
+    if (lower.includes('đôi') || lower.includes('3 lần')) {
+      return 'Tung xúc xắc đôi 3 lần liên tiếp!';
+    }
+    if (lower.includes('thẻ')) {
+      return 'Rút phải thẻ Đi Vào Tù!';
+    }
+    return jailEv.text;
+  }
+  return 'Bị đưa thẳng vào Trại Giam!';
+}
+
 export class BoardScene {
   private readonly container: HTMLElement;
   private readonly opts: BoardSceneOptions;
@@ -133,9 +319,12 @@ export class BoardScene {
   private readonly targetScaleByPlayer = new Map<string, number>();
   private readonly hoppingPlayers = new Set<string>();
   private readonly waitingForDicePlayers = new Set<string>();
+  private readonly settlingPlayers = new Set<string>();
   private readonly moveTokenByPlayer = new Map<string, number>();
   private readonly tileOwnerCache = new Array<string>(40).fill('');
   private readonly tileHighlightCache = new Array<TileHighlightMode>(40).fill('none');
+  private readonly selectableTileSet = new Set<number>();
+  private readonly poppedThisSync = new Set<number>();
   private readonly timers = new Set<number>();
 
   private readonly raycaster = new THREE.Raycaster();
@@ -173,6 +362,8 @@ export class BoardScene {
   private zoomPulse = 0;
 
   private latestGame: GameState | null = null;
+  private interactiveTurn = false;
+  private myPlayerId: string | null = null;
   private initialized = false;
   private lastEventSeq = 0;
   private lastMoveId: number | null = null;
@@ -181,6 +372,10 @@ export class BoardScene {
   private selectedTile: number | null = null;
   private targetTileIndex: number | null = null;
   private lastReportedDisplayTile: number | null = null;
+  private lastJailOccupied = false;
+  private lastFestivalKey = '';
+  private lastSelectHighlightKey = '';
+  private lastSpotlightKey = '';
 
   private rafId = 0;
   private lastFrameMs = 0;
@@ -203,7 +398,7 @@ export class BoardScene {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(this.width, this.height, false);
     this.container.appendChild(this.renderer.domElement);
@@ -228,7 +423,7 @@ export class BoardScene {
     const introTarget = this.getOverviewTarget();
     this.curTarget.copy(introTarget);
     this.goalTarget.copy(introTarget);
-    this.curDist = this.overviewDist * 1.32;
+    this.curDist = this.overviewDist * 1.3;
     this.goalDist = this.overviewDist;
     this.curPitch = 1.08;
     this.goalPitch = initPitch;
@@ -301,22 +496,59 @@ export class BoardScene {
 
   // ---- Public API ----
 
-  public syncGame(game: GameState): void {
+  public setInteractionContext(isMyTurn: boolean, myPlayerId: string): void {
+    const changed =
+      this.interactiveTurn !== isMyTurn || this.myPlayerId !== myPlayerId;
+    this.interactiveTurn = isMyTurn;
+    this.myPlayerId = myPlayerId;
+    if (changed && this.latestGame) {
+      this.refreshSelectableTiles(this.latestGame);
+      this.refreshActiveSpotlight(this.latestGame);
+    }
+  }
+
+  public setPriceDisplayMode(mode: PriceDisplayMode): void {
+    this.env.setPriceDisplayMode(mode);
+  }
+
+  public togglePriceLabels(): PriceDisplayMode {
+    const next: PriceDisplayMode =
+      this.env.getPriceDisplayMode() === 'all' ? 'smart' : 'all';
+    this.env.setPriceDisplayMode(next);
+    return next;
+  }
+
+  public getPriceDisplayMode(): PriceDisplayMode {
+    return this.env.getPriceDisplayMode();
+  }
+
+  public syncGame(
+    game: GameState,
+    ctx?: { isMyTurn?: boolean; myPlayerId?: string }
+  ): void {
     if (this.disposed) return;
     this.latestGame = game;
+    if (ctx) {
+      if (typeof ctx.isMyTurn === 'boolean') this.interactiveTurn = ctx.isMyTurn;
+      if (typeof ctx.myPlayerId === 'string') this.myPlayerId = ctx.myPlayerId;
+    }
 
     // 1. Ensure mascot rigs exist & update avatars / metadata
     this.syncMascotRigs(game);
 
-    // 2. Sync tile ownership & mortgaged visuals
+    // 2. Sync tile ownership, live effective rents & festival multiplier pills
     this.syncTileOwners(game);
 
-    // 3. Sync 3D houses & hotels
+    // 3. Sync 3D Prison patrol beacon state & persistent hosted Festival 3D aura
+    this.syncJailAndFestival(game);
+
+    // 4. Sync 3D houses & hotels (track pops in this sync pass to avoid double VFX)
+    this.poppedThisSync.clear();
     this.buildings.sync(game.properties, game.players);
 
     const nextSeq = game.eventSeq ?? 0;
 
-    // 4. Initial mount baseline (no replay of historical events/rolls)
+    // 5. Initial mount baseline (no replay of historical events/rolls)
     if (!this.initialized) {
       this.initialized = true;
       this.lastEventSeq = nextSeq;
@@ -329,11 +561,13 @@ export class BoardScene {
         this.dicePair.setIdleValues(game.dice);
       }
       this.refreshTileHighlights(game);
+      this.refreshSelectableTiles(game);
+      this.refreshActiveSpotlight(game);
       this.reportDisplayTile(game);
       return;
     }
 
-    // 5. Rematch reset detection
+    // 6. Rematch reset detection
     if (nextSeq < this.lastEventSeq) {
       this.resetTransientAnimations();
       this.lastEventSeq = nextSeq;
@@ -352,11 +586,13 @@ export class BoardScene {
         this.setCameraMode('overview');
       }
       this.refreshTileHighlights(game);
+      this.refreshSelectableTiles(game);
+      this.refreshActiveSpotlight(game);
       this.reportDisplayTile(game);
       return;
     }
 
-    // 6. Collect new events
+    // 7. Collect new events
     const newEvents: GameEvent[] =
       nextSeq > this.lastEventSeq
         ? (game.recentEvents ?? [])
@@ -367,7 +603,7 @@ export class BoardScene {
       this.lastEventSeq = nextSeq;
     }
 
-    // Detect any fresh dice roll (covers normal roll, doubles, 3rd-double jail, jail attempt, utility 10x)
+    // Detect any fresh dice roll
     const rollEvent = [...newEvents]
       .reverse()
       .find(
@@ -391,7 +627,13 @@ export class BoardScene {
     const hasArrivalAnimation = Boolean(rollEvent || newMove);
 
     for (const ev of newEvents) {
-      if (ev.kind === 'buy' || ev.kind === 'auction_win' || !hasArrivalAnimation) {
+      if (
+        ev.kind === 'buy' ||
+        ev.kind === 'auction_win' ||
+        ev.kind === 'build' ||
+        ev.kind === 'festival' ||
+        !hasArrivalAnimation
+      ) {
         immediateEvents.push(ev);
       } else {
         deferredEvents.push(ev);
@@ -402,7 +644,7 @@ export class BoardScene {
       this.playEventEffects(immediateEvents);
     }
 
-    // 7. Sequence roll -> settle -> hop/jail
+    // 8. Sequence roll -> 480ms settle beat -> hop/jail -> 460ms settle beat
     if (rollEvent && rollEvent.dice) {
       this.lastRollSeq = rollEvent.seq;
       const dice: [number, number] = [rollEvent.dice[0], rollEvent.dice[1]];
@@ -410,10 +652,9 @@ export class BoardScene {
       this.clearTimer(this.followReturnTimer);
       this.followReturnTimer = null;
 
-      // Clear any stale holds from an invalidated earlier roll token before starting this roll
       this.waitingForDicePlayers.clear();
 
-      // Hold the moving mascot at its current tile while the 3D dice toss
+      // Hold the moving mascot at its starting tile while 3D dice toss
       const heldPlayerId = newMove?.playerId ?? rollEvent.playerId ?? null;
       if (heldPlayerId && newMove) {
         this.cancelPlayerMove(heldPlayerId);
@@ -448,7 +689,7 @@ export class BoardScene {
           this.dimClearTimer = this.scheduleTimer(() => {
             this.effects.setDimOverlay(0);
             this.dimClearTimer = null;
-          }, 650);
+          }, 700);
 
           this.effects.spawnSparkles(
             0,
@@ -463,56 +704,73 @@ export class BoardScene {
           }
 
           if (newMove) {
-            // Keep player in waitingForDicePlayers across the 240ms beat so animating never flashes false
+            // Hold a crisp 480ms beat while giant dice total bursts & destination spotlight beam pulses
             this.waitingForDicePlayers.add(newMove.playerId);
-            this.setTargetTile(newMove.to, '#ffe066');
+            this.setTargetTile(
+              newMove.to,
+              newMove.reason === 'jail' ? '#ff5c77' : '#ffe066'
+            );
             this.updateAnimatingState();
             this.scheduleTimer(() => {
               if (this.disposed || rollToken !== this.activeRollToken) return;
               this.waitingForDicePlayers.delete(newMove!.playerId);
               this.startMoveSequence(newMove!, deferredEvents);
-            }, 240);
+            }, DICE_SETTLE_DELAY_MS);
           } else {
-            if (heldPlayerId) this.waitingForDicePlayers.delete(heldPlayerId);
+            // No movement (e.g. failed jail roll or utility roll): hold a short settle beat before releasing modals
+            if (heldPlayerId) {
+              this.waitingForDicePlayers.delete(heldPlayerId);
+              this.settlingPlayers.add(heldPlayerId);
+            }
             this.playEventEffects(deferredEvents);
             if (this.latestGame) {
               this.placeAllStaticMascots(this.latestGame, false);
               this.refreshTileHighlights(this.latestGame);
+              this.refreshSelectableTiles(this.latestGame);
+              this.refreshActiveSpotlight(this.latestGame);
             }
             this.updateAnimatingState();
-            this.scheduleReturnToOverview(950);
+            this.scheduleTimer(() => {
+              if (this.disposed || rollToken !== this.activeRollToken) return;
+              if (heldPlayerId) this.settlingPlayers.delete(heldPlayerId);
+              this.updateAnimatingState();
+              this.scheduleReturnToOverview(750);
+            }, LAND_SETTLE_DELAY_MS);
           }
         },
       });
       this.updateAnimatingState();
     } else if (newMove) {
-      // Card move, backward move, or direct jail move without dice
+      // Airport flight, card move, backward move, or direct jail move without dice
       if (newMove.reason === 'card' || newMove.reason === 'back') {
         const fromTile = newMove.from;
         const deck: CardDeck =
           fromTile === 7 || fromTile === 22 || fromTile === 36 ? 'chance' : 'community';
         this.env.pulseDeck(deck);
       }
-      this.setTargetTile(newMove.to, newMove.reason === 'jail' ? '#ff5c77' : '#6ce5ff');
+      const beaconColor =
+        newMove.reason === 'jail'
+          ? '#ff5c77'
+          : newMove.reason === 'airport'
+            ? '#38bdf8'
+            : '#6ce5ff';
+      this.setTargetTile(newMove.to, beaconColor);
       this.startMoveSequence(newMove, deferredEvents);
     } else {
-      // Static update: keep mascots snapped & handle buy/auction framing transitions
+      // Static update: keep mascots snapped & handle buy/upgrade framing transitions
       this.placeAllStaticMascots(game, false);
-      if (
-        game.phase === 'buy_or_auction' &&
-        game.pendingBuyTile !== null &&
+      const isIdle =
         this.hoppingPlayers.size === 0 &&
-        this.waitingForDicePlayers.size === 0
-      ) {
-        this.setTargetTile(game.pendingBuyTile, '#ffe066');
+        this.waitingForDicePlayers.size === 0 &&
+        this.settlingPlayers.size === 0 &&
+        !this.dicePair.isRolling();
+      const focusTile = this.getPromptFocusTile(game);
+      if (focusTile !== null && isIdle) {
+        this.setTargetTile(focusTile, '#ffe066');
         if (this.autoFollow && this.mode !== 'manual' && this.mode !== 'intro') {
           this.setCameraMode('buy');
         }
-      } else if (
-        this.hoppingPlayers.size === 0 &&
-        this.waitingForDicePlayers.size === 0 &&
-        !this.dicePair.isRolling()
-      ) {
+      } else if (isIdle) {
         if (this.targetTileIndex !== null) {
           this.setTargetTile(null);
         }
@@ -526,6 +784,8 @@ export class BoardScene {
     }
 
     this.refreshTileHighlights(game);
+    this.refreshSelectableTiles(game);
+    this.refreshActiveSpotlight(game);
     this.reportDisplayTile(game);
     this.updateAnimatingState();
   }
@@ -535,6 +795,7 @@ export class BoardScene {
     this.selectedTile = index;
     if (this.latestGame) {
       this.refreshTileHighlights(this.latestGame);
+      this.refreshActiveSpotlight(this.latestGame);
     }
   }
 
@@ -630,6 +891,16 @@ export class BoardScene {
 
   // ---- Internal: Mascots & Board Sync ----
 
+  private getPromptFocusTile(game: GameState): number | null {
+    if (game.phase === 'buy_or_auction' && game.pendingBuyTile !== null) {
+      return game.pendingBuyTile;
+    }
+    if (game.phase === 'upgrade_prompt' && game.pendingUpgradeTile !== null) {
+      return game.pendingUpgradeTile;
+    }
+    return null;
+  }
+
   private syncMascotRigs(game: GameState): void {
     const activeIds = new Set<string>();
     const currentId = game.players[game.currentPlayerIndex]?.id ?? null;
@@ -679,6 +950,7 @@ export class BoardScene {
         this.targetScaleByPlayer.delete(id);
         this.hoppingPlayers.delete(id);
         this.waitingForDicePlayers.delete(id);
+        this.settlingPlayers.delete(id);
       }
     }
   }
@@ -772,14 +1044,44 @@ export class BoardScene {
     }
 
     for (let i = 0; i < 40; i++) {
+      const tile = TILES[i];
       const prop = game.properties[i];
-      const hex = prop?.ownerId ? (colorByPlayer.get(prop.ownerId) ?? null) : null;
-      const mortgaged = Boolean(prop?.mortgaged);
-      const cacheKey = `${hex ?? ''}|${mortgaged ? 1 : 0}`;
+      const ownerId = prop?.ownerId ?? null;
+      const hex = ownerId ? (colorByPlayer.get(ownerId) ?? null) : null;
+      const festivalMult =
+        game.festival && game.festival.tileIndex === i ? game.festival.multiplier : 1;
+
+      let rentText = '';
+      if (ownerId && tile && isOwnable(tile)) {
+        if (tile.type === 'utility') {
+          rentText = `${getUtilityFactor(game, ownerId) * festivalMult}×🎲`;
+        } else {
+          const rent = getEffectiveRent(game, i);
+          rentText = `$${rent.toLocaleString('en-US')}`;
+        }
+      }
+
+      const cacheKey = `${hex ?? ''}|${rentText}|${festivalMult}`;
       if (this.tileOwnerCache[i] !== cacheKey) {
         this.tileOwnerCache[i] = cacheKey;
-        this.env.setTileOwner(i, hex, mortgaged);
+        this.env.setTileOwner(i, hex, rentText || undefined, festivalMult);
       }
+    }
+  }
+
+  private syncJailAndFestival(game: GameState): void {
+    const anyInJail = game.players.some((p) => !p.bankrupt && p.inJail);
+    if (anyInJail !== this.lastJailOccupied) {
+      this.lastJailOccupied = anyInJail;
+      this.env.setJailOccupied(anyInJail);
+    }
+
+    const festIdx = game.festival?.tileIndex ?? null;
+    const festMult = game.festival?.multiplier ?? 2;
+    const festKey = festIdx === null ? 'none' : `${festIdx}|${festMult}`;
+    if (festKey !== this.lastFestivalKey) {
+      this.lastFestivalKey = festKey;
+      this.effects.setFestivalTile(festIdx, festMult);
     }
   }
 
@@ -806,11 +1108,100 @@ export class BoardScene {
     }
   }
 
+  private refreshSelectableTiles(game: GameState): void {
+    const isBusy =
+      this.dicePair.isRolling() ||
+      this.waitingForDicePlayers.size > 0 ||
+      this.hoppingPlayers.size > 0 ||
+      this.settlingPlayers.size > 0;
+
+    let indices: number[] = [];
+    let colorHex = '#38bdf8';
+
+    if (this.interactiveTurn && !isBusy) {
+      if (game.phase === 'airport_select') {
+        colorHex = '#38bdf8';
+        for (let i = 0; i < 40; i++) {
+          if (i !== AIRPORT_INDEX) indices.push(i);
+        }
+      } else if (game.phase === 'festival_select') {
+        const current = game.players[game.currentPlayerIndex];
+        colorHex = '#ffd43b';
+        if (current) {
+          for (const tile of TILES) {
+            if (isOwnable(tile) && game.properties[tile.index]?.ownerId === current.id) {
+              indices.push(tile.index);
+            }
+          }
+        }
+      }
+    }
+
+    const key = `${colorHex}|${indices.join(',')}`;
+    if (key === this.lastSelectHighlightKey) return;
+    this.lastSelectHighlightKey = key;
+
+    this.selectableTileSet.clear();
+    for (const idx of indices) {
+      this.selectableTileSet.add(idx);
+    }
+    this.env.setTileSelectHighlight(indices, colorHex);
+  }
+
+  private refreshActiveSpotlight(game: GameState): void {
+    let spotIdx: number | null = null;
+
+    if (this.selectedTile !== null) {
+      spotIdx = this.selectedTile;
+    } else if (this.targetTileIndex !== null) {
+      spotIdx = this.targetTileIndex;
+    } else if (game.phase === 'buy_or_auction' && game.pendingBuyTile !== null) {
+      spotIdx = game.pendingBuyTile;
+    } else if (game.phase === 'upgrade_prompt' && game.pendingUpgradeTile !== null) {
+      spotIdx = game.pendingUpgradeTile;
+    } else if (
+      game.phase !== 'finished' &&
+      game.phase !== 'airport_select' &&
+      game.phase !== 'festival_select'
+    ) {
+      const current = game.players[game.currentPlayerIndex];
+      if (current && !current.bankrupt) {
+        const curIdx = this.displayTileByPlayer.get(current.id) ?? current.position;
+        if (
+          this.hoppingPlayers.size === 0 &&
+          this.waitingForDicePlayers.size === 0 &&
+          !this.dicePair.isRolling()
+        ) {
+          spotIdx = curIdx;
+        }
+      }
+    }
+
+    if (spotIdx === null) {
+      if (this.lastSpotlightKey !== 'none') {
+        this.lastSpotlightKey = 'none';
+        this.effects.setActiveSpotlight(null);
+      }
+      return;
+    }
+
+    const info = buildSpotlightInfo(game, spotIdx);
+    const key = info
+      ? `${spotIdx}|${info.title}|${info.valueText}|${info.accentHex ?? ''}|${info.subText ?? ''}`
+      : `${spotIdx}|none`;
+
+    if (key !== this.lastSpotlightKey) {
+      this.lastSpotlightKey = key;
+      this.effects.setActiveSpotlight(spotIdx, info);
+    }
+  }
+
   private setTargetTile(index: number | null, colorHex = '#ffe066'): void {
     this.targetTileIndex = index;
     this.effects.setTargetBeacon(index, colorHex);
     if (this.latestGame) {
       this.refreshTileHighlights(this.latestGame);
+      this.refreshActiveSpotlight(this.latestGame);
     }
   }
 
@@ -830,6 +1221,7 @@ export class BoardScene {
     this.moveTokenByPlayer.set(playerId, (this.moveTokenByPlayer.get(playerId) ?? 0) + 1);
     this.hoppingPlayers.delete(playerId);
     this.waitingForDicePlayers.delete(playerId);
+    this.settlingPlayers.delete(playerId);
   }
 
   private resetTransientAnimations(): void {
@@ -851,10 +1243,14 @@ export class BoardScene {
     const next =
       this.dicePair.isRolling() ||
       this.waitingForDicePlayers.size > 0 ||
-      this.hoppingPlayers.size > 0;
+      this.hoppingPlayers.size > 0 ||
+      this.settlingPlayers.size > 0;
     if (next !== this.lastReportedAnimating) {
       this.lastReportedAnimating = next;
       this.opts.onAnimatingChange?.(next);
+    }
+    if (this.latestGame) {
+      this.refreshSelectableTiles(this.latestGame);
     }
   }
 
@@ -870,6 +1266,7 @@ export class BoardScene {
     const token = (this.moveTokenByPlayer.get(pid) ?? 0) + 1;
     this.moveTokenByPlayer.set(pid, token);
     this.hoppingPlayers.add(pid);
+    this.settlingPlayers.delete(pid);
     this.targetScaleByPlayer.set(pid, 1.0);
     rig.setInJail(false);
     this.updateAnimatingState();
@@ -879,9 +1276,11 @@ export class BoardScene {
       this.setCameraMode('follow');
     }
 
-    const finishMove = () => {
+    // Plays landing visual feedback, then holds a 460ms cinematic settle beat before releasing modals
+    const finishMoveWithSettle = () => {
       if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
       this.hoppingPlayers.delete(pid);
+      this.settlingPlayers.add(pid);
       this.displayTileByPlayer.set(pid, move.to);
 
       const game = this.latestGame;
@@ -900,48 +1299,111 @@ export class BoardScene {
         this.playEventEffects(deferredEvents);
       }
 
-      if (game && game.phase === 'buy_or_auction' && game.pendingBuyTile === move.to) {
+      const focusTile = game ? this.getPromptFocusTile(game) : null;
+      if (focusTile === move.to) {
         this.setTargetTile(move.to, '#ffe066');
         if (this.autoFollow && this.mode !== 'manual') {
           this.setCameraMode('buy');
         }
       } else {
-        this.setTargetTile(null);
-        this.scheduleReturnToOverview(900);
+        this.setTargetTile(move.to, move.reason === 'airport' ? '#38bdf8' : '#ffe066');
       }
 
       if (game) {
         this.refreshTileHighlights(game);
+        this.refreshActiveSpotlight(game);
       }
       this.updateAnimatingState();
+
+      // Hold a crisp 460ms settle beat so player sees landing bounce, spotlight beam, coin stream & sparkles
+      this.scheduleTimer(() => {
+        if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
+        this.settlingPlayers.delete(pid);
+        const latest = this.latestGame;
+        const latestFocus = latest ? this.getPromptFocusTile(latest) : null;
+        if (latestFocus !== null) {
+          this.setTargetTile(latestFocus, '#ffe066');
+          if (this.autoFollow && this.mode !== 'manual') {
+            this.setCameraMode('buy');
+          }
+        } else {
+          this.setTargetTile(null);
+          this.scheduleReturnToOverview(750);
+        }
+        if (latest) {
+          this.refreshTileHighlights(latest);
+          this.refreshSelectableTiles(latest);
+          this.refreshActiveSpotlight(latest);
+        }
+        this.updateAnimatingState();
+      }, LAND_SETTLE_DELAY_MS);
     };
 
-    // Dramatic glide straight into Jail cell
+    // 1. 3D Airport Sweeping Flight Arc (Tile 20 -> destination)
+    if (move.reason === 'airport') {
+      rig.getPosition(this.tmpVec);
+      const from = { x: this.tmpVec.x, z: this.tmpVec.z };
+      const dest = this.getDestinationSlot(pid, move.to, false);
+      rig.setMood('happy');
+
+      this.effects.spawnAirportFlightTrail(
+        { x: from.x, y: 0.45, z: from.z },
+        { x: dest.x, y: 0.45, z: dest.z },
+        AIRPORT_FLIGHT_SEC
+      );
+      this.effects.spawnShockwave(from.x, 0.06, from.z, '#38bdf8', 2.4, 0.55);
+      this.opts.onAudioEvent?.('airportFly');
+      this.opts.onSpecialSfx?.('airportFly');
+
+      rig.triggerHop(from, dest, AIRPORT_FLIGHT_SEC, AIRPORT_ARC_HEIGHT, () => {
+        if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
+        this.displayTileByPlayer.set(pid, move.to);
+        this.env.triggerTileDip(move.to, 1.3);
+        this.effects.spawnShockwave(dest.x, 0.06, dest.z, '#38bdf8', 2.9, 0.65);
+        this.effects.spawnSparkles(dest.x, 0.85, dest.z, '#7dd3fc', 26, 2.2);
+        if (move.passedGo) {
+          this.effects.spawnSparkles(dest.x, 1.1, dest.z, '#ffd43b', 20, 2.1);
+        }
+        this.addShake(0.16);
+        this.opts.onHopStep?.(0, move.to);
+        finishMoveWithSettle();
+      });
+      return;
+    }
+
+    // 2. Dramatic glide straight into realistic 3D Prison cell
     if (move.reason === 'jail') {
       rig.getPosition(this.tmpVec);
       const from = { x: this.tmpVec.x, z: this.tmpVec.z };
       const dest = this.getDestinationSlot(pid, JAIL_INDEX, true);
       rig.setMood('shock');
-      rig.triggerHop(from, dest, 0.5, 2.7, () => {
+      rig.triggerHop(from, dest, 0.52, 2.8, () => {
         if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
-        this.env.triggerTileDip(JAIL_INDEX, 1.25);
-        this.effects.spawnJailBars(dest.x, dest.z, 1.2);
-        this.effects.spawnShockwave(dest.x, 0.05, dest.z, '#ff5c77', 2.2, 0.55);
+        this.env.triggerTileDip(JAIL_INDEX, 1.3);
+        this.effects.spawnJailBars(dest.x, dest.z, 1.4);
+        this.effects.spawnShockwave(dest.x, 0.06, dest.z, '#ff3b5c', 2.5, 0.62);
         rig.setInJail(true);
-        rig.triggerSad(1.15);
-        this.addShake(0.28);
+        rig.triggerSad(1.25);
+        this.addShake(0.32);
         this.opts.onHopStep?.(0, JAIL_INDEX);
-        finishMove();
+        this.opts.onAudioEvent?.('jailSlam');
+        this.opts.onSpecialSfx?.('jailSlam');
+        this.opts.onJailSlam?.({
+          playerId: pid,
+          reason: extractJailReason(deferredEvents),
+        });
+        finishMoveWithSettle();
       });
       return;
     }
 
+    // 3. Step-by-step mascot hops (185ms per hop, capped smoothly at ~2.2s for long jumps)
     const steps = move.steps && move.steps.length > 0 ? move.steps : [move.to];
     const stepSec =
-      steps.length > 10
-        ? Math.max(0.068, Math.min(0.165, 1.8 / steps.length))
-        : 0.165;
-    const arcHeight = stepSec < 0.1 ? 0.58 : 0.88;
+      steps.length > 12
+        ? Math.max(0.075, Math.min(HOP_STEP_SEC, MAX_LONG_JUMP_SEC / steps.length))
+        : HOP_STEP_SEC;
+    const arcHeight = stepSec < 0.11 ? 0.62 : 0.92;
 
     const runStep = (idx: number) => {
       if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
@@ -956,13 +1418,13 @@ export class BoardScene {
       rig.triggerHop(from, dest, stepSec, arcHeight, () => {
         if (this.disposed || this.moveTokenByPlayer.get(pid) !== token) return;
         this.displayTileByPlayer.set(pid, tileIdx);
-        this.env.triggerTileDip(tileIdx, isFinal ? 1.05 : 0.78);
-        this.effects.spawnShockwave(dest.x, 0.03, dest.z, '#fff7dc', 1.15, 0.3);
+        this.env.triggerTileDip(tileIdx, isFinal ? 1.1 : 0.8);
+        this.effects.spawnShockwave(dest.x, 0.04, dest.z, '#fff7dc', 1.25, 0.34);
         this.opts.onHopStep?.(idx, tileIdx);
         this.opts.onAudioEvent?.('hop', { step: idx });
 
         if (tileIdx === 0 && move.passedGo) {
-          this.effects.spawnSparkles(dest.x, 0.75, dest.z, '#ffd43b', 18, 1.9);
+          this.effects.spawnSparkles(dest.x, 0.78, dest.z, '#ffd43b', 20, 2.0);
         }
 
         if (this.latestGame) {
@@ -971,7 +1433,7 @@ export class BoardScene {
         }
 
         if (isFinal) {
-          finishMove();
+          finishMoveWithSettle();
         } else {
           runStep(idx + 1);
         }
@@ -1006,12 +1468,34 @@ export class BoardScene {
         case 'auction_win': {
           const pos = this.getPlayerAnchor(ev.playerId);
           rig?.triggerCelebrate(0.9);
-          this.effects.spawnSparkles(pos.x, 0.9, pos.z, '#ffd43b', 20, 2.0);
+          this.effects.spawnSparkles(pos.x, 0.9, pos.z, '#ffd43b', 22, 2.0);
           if (typeof ev.tileIndex === 'number') {
             const tl = getTileLayout(ev.tileIndex);
-            this.effects.spawnShockwave(tl.x, 0.05, tl.z, '#52e38f', 2.1, 0.5);
+            this.effects.spawnShockwave(tl.x, 0.05, tl.z, '#52e38f', 2.2, 0.52);
           }
           this.effects.spawnCoinStream(pos, BANK_ANCHOR, 10);
+          break;
+        }
+        case 'build': {
+          if (typeof ev.tileIndex === 'number' && !this.poppedThisSync.has(ev.tileIndex)) {
+            const isHotel = (game?.properties[ev.tileIndex]?.houses ?? 0) >= 5;
+            this.triggerUpgradeVisuals(ev.tileIndex, isHotel);
+          }
+          rig?.triggerCelebrate(0.75);
+          break;
+        }
+        case 'festival': {
+          if (typeof ev.tileIndex === 'number') {
+            const tl = getTileLayout(ev.tileIndex);
+            this.effects.spawnFestivalBurst(tl.x, 0.38, tl.z);
+            this.effects.spawnShockwave(tl.x, 0.06, tl.z, '#ffd43b', 3.1, 0.7);
+            this.env.triggerTileDip(ev.tileIndex, 1.2);
+          }
+          rig?.triggerCelebrate(1.1);
+          this.addShake(0.18);
+          this.zoomPulse = Math.max(this.zoomPulse, 2.1);
+          this.opts.onAudioEvent?.('festivalHost');
+          this.opts.onSpecialSfx?.('festivalHost');
           break;
         }
         case 'pass_go':
@@ -1020,6 +1504,22 @@ export class BoardScene {
           rig?.triggerCelebrate(0.75);
           this.effects.spawnSparkles(pos.x, 0.95, pos.z, '#ffe066', 18, 1.8);
           this.effects.spawnCoinStream(BANK_ANCHOR, pos, 10);
+          break;
+        }
+        case 'sale_accept': {
+          const buyerPos = this.getPlayerAnchor(ev.playerId);
+          const sellerPos = ev.targetPlayerId
+            ? this.getPlayerAnchor(ev.targetPlayerId)
+            : BANK_ANCHOR;
+          rig?.triggerCelebrate(0.85);
+          if (ev.targetPlayerId) {
+            this.rigs.get(ev.targetPlayerId)?.triggerCelebrate(0.75);
+          }
+          this.effects.spawnCoinStream(buyerPos, sellerPos, 10);
+          if (typeof ev.tileIndex === 'number') {
+            const tl = getTileLayout(ev.tileIndex);
+            this.effects.spawnSparkles(tl.x, 0.85, tl.z, '#ffd43b', 20, 1.9);
+          }
           break;
         }
         case 'rent': {
@@ -1066,27 +1566,24 @@ export class BoardScene {
     }
   }
 
-  private handleBuildingPop(tileIndex: number, isHotel: boolean): void {
+  private triggerUpgradeVisuals(tileIndex: number, isHotel: boolean): void {
     const layout = getTileLayout(tileIndex);
-    this.effects.spawnSparkles(
+    this.effects.spawnUpgradeBurst(
       layout.buildingAnchor.x,
-      isHotel ? 1.15 : 0.65,
+      isHotel ? 0.65 : 0.4,
       layout.buildingAnchor.z,
-      isHotel ? '#ffcf40' : '#7ef2a6',
-      isHotel ? 28 : 16,
-      isHotel ? 2.4 : 1.5
+      isHotel
     );
-    this.effects.spawnShockwave(
-      layout.x,
-      0.05,
-      layout.z,
-      isHotel ? '#ff5c77' : '#3ee082',
-      isHotel ? 2.6 : 1.9,
-      0.55
-    );
-    this.addShake(0.08);
-    this.zoomPulse = Math.max(this.zoomPulse, isHotel ? 2.4 : 1.2);
-    this.opts.onAudioEvent?.('build', { isHotel });
+    this.env.triggerTileDip(tileIndex, isHotel ? 1.15 : 0.85);
+    this.addShake(isHotel ? 0.14 : 0.09);
+    this.zoomPulse = Math.max(this.zoomPulse, isHotel ? 2.6 : 1.5);
+    this.opts.onAudioEvent?.('upgrade', { isHotel });
+    this.opts.onSpecialSfx?.('upgrade');
+  }
+
+  private handleBuildingPop(tileIndex: number, isHotel: boolean): void {
+    this.poppedThisSync.add(tileIndex);
+    this.triggerUpgradeVisuals(tileIndex, isHotel);
   }
 
   // ---- Internal: Camera Controller ----
@@ -1098,16 +1595,16 @@ export class BoardScene {
 
   private getOverviewPitch(): number {
     const aspect = this.width / Math.max(1, this.height);
-    if (aspect < 0.52) return 0.92;
-    if (aspect < 0.78) return 0.85;
-    return CAMERA_DEFAULTS.overviewPitch;
+    if (aspect < 0.52) return 0.91;
+    if (aspect < 0.78) return CAMERA_DEFAULTS.overviewPitch;
+    return 0.82;
   }
 
   private getOverviewTarget(): THREE.Vector3 {
     const aspect = this.width / Math.max(1, this.height);
-    // Slight forward-down shift on portrait centers the diamond neatly between top HUD & bottom ĐỔ orb
+    // Slight forward-down shift on portrait centers the diamond neatly between top HUD & bottom dock
     if (aspect < 0.78) {
-      return new THREE.Vector3(0.55, -0.4, 0.55);
+      return new THREE.Vector3(0.45, -0.35, 0.45);
     }
     return new THREE.Vector3(0, -0.25, 0);
   }
@@ -1128,8 +1625,14 @@ export class BoardScene {
     this.followReturnTimer = this.scheduleTimer(() => {
       this.followReturnTimer = null;
       if (this.disposed || !this.autoFollow) return;
-      if (this.hoppingPlayers.size > 0 || this.dicePair.isRolling()) return;
-      if (this.latestGame?.phase === 'buy_or_auction') {
+      if (
+        this.hoppingPlayers.size > 0 ||
+        this.settlingPlayers.size > 0 ||
+        this.dicePair.isRolling()
+      ) {
+        return;
+      }
+      if (this.latestGame && this.getPromptFocusTile(this.latestGame) !== null) {
         if (this.mode !== 'manual') this.setCameraMode('buy');
         return;
       }
@@ -1179,13 +1682,16 @@ export class BoardScene {
         this.goalTarget.set(this.tmpVec.x, 0.3, this.tmpVec.z);
         this.clampGoalTarget();
       }
-      this.goalDist = this.overviewDist * 0.56;
-      this.goalPitch = 0.6;
+      const isAirportFlight = this.latestGame?.lastMove?.reason === 'airport';
+      this.goalDist = this.overviewDist * (isAirportFlight ? 0.72 : 0.56);
+      this.goalPitch = isAirportFlight ? 0.66 : 0.6;
     } else if (this.mode === 'buy') {
-      const tileIdx = this.latestGame?.pendingBuyTile ?? this.targetTileIndex;
+      const tileIdx =
+        (this.latestGame ? this.getPromptFocusTile(this.latestGame) : null) ??
+        this.targetTileIndex;
       if (typeof tileIdx === 'number') {
         const l = getTileLayout(tileIdx);
-        // Bias target toward (+X, +Z) on portrait so the landing tile sits cleanly above the glossy buy card
+        // Bias target toward (+X, +Z) on portrait so the landing tile sits cleanly above the glossy card
         const isPortrait = this.width / Math.max(1, this.height) < 0.78;
         const shift = isPortrait ? 1.55 : 0.4;
         this.goalTarget.set(l.x + shift, 0.15, l.z + shift);
@@ -1406,6 +1912,18 @@ export class BoardScene {
       Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= DOUBLE_TAP_PX;
 
     const hitTile = this.raycastTile(e.clientX, e.clientY);
+
+    // Interactive 3D tile picking for Airport / Festival overrides normal deed inspection
+    if (
+      hitTile !== null &&
+      this.selectableTileSet.has(hitTile) &&
+      this.opts.onQuickSelectTile
+    ) {
+      this.lastTap = null;
+      this.env.triggerTileDip(hitTile, 0.9);
+      this.opts.onQuickSelectTile(hitTile);
+      return;
+    }
 
     if (isDoubleTap) {
       this.lastTap = null;

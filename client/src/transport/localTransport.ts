@@ -149,7 +149,19 @@ export function createLocalTransport(handlers: TransportHandlers): GameTransport
     },
 
     sendAction(action: GameAction, actingPlayerId?: string) {
-      runSafe((ctrl, pid) => ctrl.dispatchAction(actingPlayerId || pid, action));
+      runSafe((ctrl, pid) => {
+        const st = ctrl.getState();
+        let actorId = pid;
+        if (actingPlayerId && actingPlayerId !== pid) {
+          const targetLobby = st.lobbyPlayers.find((p) => p.id === actingPlayerId);
+          const targetGame = st.game?.players.find((p) => p.id === actingPlayerId);
+          const targetIsBot = Boolean(targetLobby?.isBot || targetGame?.isBot);
+          if (st.passAndPlay && !targetIsBot) {
+            actorId = actingPlayerId;
+          }
+        }
+        return ctrl.dispatchAction(actorId, action);
+      });
     },
 
     sendChat(text: string) {

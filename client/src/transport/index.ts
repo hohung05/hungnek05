@@ -5,7 +5,7 @@ import type { BackendInfo, GameTransport, TransportHandlers, TransportMode } fro
 
 export * from './types';
 
-const DETECT_TIMEOUT_MS = 2500;
+const DETECT_TIMEOUT_MS = 6000;
 
 export function createTransport(mode: TransportMode, handlers: TransportHandlers): GameTransport {
   switch (mode) {

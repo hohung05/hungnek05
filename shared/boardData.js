@@ -5,7 +5,8 @@ export const BOARD_SIZE = 40;
 export const STARTING_CASH = 1500;
 export const GO_SALARY = 200;
 export const JAIL_INDEX = 10;
-export const GO_TO_JAIL_INDEX = 30;
+export const AIRPORT_INDEX = 20;
+export const FESTIVAL_INDEX = 30;
 export const JAIL_FINE = 50;
 export const MAX_JAIL_TURNS = 3;
 export const INCOME_TAX = 200;
@@ -268,10 +269,10 @@ export const TILES = [
   },
   {
     index: 20,
-    type: 'freeparking',
-    name: 'Free Parking',
-    shortName: 'Đỗ Xe',
-    viLabel: 'Đỗ Xe Miễn Phí',
+    type: 'airport',
+    name: 'Sân Bay',
+    shortName: 'SÂN BAY',
+    viLabel: 'Bay bất kỳ ô nào lượt sau',
   },
   {
     index: 21,
@@ -367,10 +368,10 @@ export const TILES = [
   },
   {
     index: 30,
-    type: 'gotojail',
-    name: 'Go To Jail',
-    shortName: 'Vào Tù',
-    viLabel: 'Đi Vào Tù',
+    type: 'festival',
+    name: 'Tổ Chức Giải Đấu',
+    shortName: 'GIẢI ĐẤU',
+    viLabel: 'Tăng giá trị ô đất (×2→×5)',
   },
   {
     index: 31,

@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Focus, Maximize2 } from 'lucide-react';
-import { GROUP_COLORS, TILES, isOwnable } from '@shared/boardData.js';
+import {
+  GROUP_COLORS,
+  GROUP_TILES,
+  TILES,
+  UTILITY_MULTIPLIERS,
+  isOwnable,
+} from '@shared/boardData.js';
 import { getRingColor } from '@shared/cosmetics.js';
-import type { GameState } from '@shared/types';
-import { BoardScene, type DiceRevealInfo } from '../game3d/BoardScene';
+import { getEffectiveRent } from '@shared/engine.js';
+import type { GameAction, GameState } from '@shared/types';
+import {
+  BoardScene,
+  type DiceRevealInfo,
+  type SpecialSfxKind,
+} from '../game3d/BoardScene';
+import MascotAvatar from './MascotAvatar';
 import '../styles/board.css';
 
 export interface ActiveEmote {
@@ -37,10 +49,19 @@ export interface GameBoardProps {
   onDiceSettled?: (info: { dice: [number, number]; total: number; isDouble: boolean }) => void;
   onCameraModeChange?: (mode: 'auto' | 'manual') => void;
   onAnimatingChange?: (animating: boolean) => void;
+  isMyTurn?: boolean;
+  onAction?: (action: GameAction, actingPlayerId?: string) => void;
+  onSpecialSfx?: (kind: SpecialSfxKind) => void;
 }
 
 interface BurstState extends DiceRevealInfo {
   key: number;
+}
+
+interface JailAlertState {
+  key: number;
+  playerId: string;
+  reason: string;
 }
 
 function getLatestWhisper(game: GameState): { key: string; text: string } | null {
@@ -69,11 +90,11 @@ function getTileDotColor(tileIndex: number): string {
     case 'community':
       return '#38A3F1';
     case 'jail':
-      return '#F3761D';
-    case 'gotojail':
-      return '#2B6CB0';
-    case 'freeparking':
-      return '#FFC947';
+      return '#475569';
+    case 'airport':
+      return '#0EA5E9';
+    case 'festival':
+      return '#F59E0B';
     case 'tax':
       return '#D6456B';
     default:
@@ -83,6 +104,7 @@ function getTileDotColor(tileIndex: number): string {
 
 export function GameBoard({
   game,
+  myPlayerId,
   selectedTile,
   onSelectTile,
   diceRolling,
@@ -93,15 +115,23 @@ export function GameBoard({
   onDiceSettled,
   onCameraModeChange,
   onAnimatingChange,
+  isMyTurn,
+  onAction,
+  onSpecialSfx,
 }: GameBoardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<BoardScene | null>(null);
   const anchorRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const burstTimerRef = useRef<number | null>(null);
   const whisperTimerRef = useRef<number | null>(null);
+  const jailTimerRef = useRef<number | null>(null);
   const burstSeqRef = useRef(0);
+  const jailAlertKeyRef = useRef(0);
+  const lastJailEventSeqRef = useRef<number>(game.eventSeq ?? 0);
 
   const onSelectTileRef = useRef(onSelectTile);
+  const onActionRef = useRef(onAction);
+  const onSpecialSfxRef = useRef(onSpecialSfx);
   const onHopStepRef = useRef(onHopStep);
   const onDiceBounceRef = useRef(onDiceBounce);
   const onDiceSettledRef = useRef(onDiceSettled);
@@ -112,6 +142,8 @@ export function GameBoard({
   const boardAnimatingRef = useRef(false);
 
   onSelectTileRef.current = onSelectTile;
+  onActionRef.current = onAction;
+  onSpecialSfxRef.current = onSpecialSfx;
   onHopStepRef.current = onHopStep;
   onDiceBounceRef.current = onDiceBounce;
   onDiceSettledRef.current = onDiceSettled;
@@ -123,8 +155,10 @@ export function GameBoard({
   const [webglError, setWebglError] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [camAuto, setCamAuto] = useState(true);
+  const [showAllPrices, setShowAllPrices] = useState(false);
   const [boardAnimating, setBoardAnimating] = useState(false);
   const [diceBurst, setDiceBurst] = useState<BurstState | null>(null);
+  const [jailAlert, setJailAlert] = useState<JailAlertState | null>(null);
   const [displayTile, setDisplayTile] = useState<number>(
     () => game.players[game.currentPlayerIndex]?.position ?? 0
   );
@@ -132,6 +166,32 @@ export function GameBoard({
     null
   );
   const lastWhisperKeyRef = useRef<string | null>(null);
+
+  const currentPlayer = game.players[game.currentPlayerIndex];
+  const effectiveIsMyTurn =
+    typeof isMyTurn === 'boolean'
+      ? isMyTurn
+      : Boolean(currentPlayer && currentPlayer.id === myPlayerId && !currentPlayer.isBot);
+
+  const triggerJailOverlay = useCallback((playerId: string, reason: string) => {
+    jailAlertKeyRef.current += 1;
+    setJailAlert({ key: jailAlertKeyRef.current, playerId, reason });
+    if (jailTimerRef.current !== null) {
+      window.clearTimeout(jailTimerRef.current);
+    }
+    jailTimerRef.current = window.setTimeout(() => {
+      setJailAlert(null);
+      jailTimerRef.current = null;
+    }, 1850);
+  }, []);
+
+  const dismissJailOverlay = useCallback(() => {
+    if (jailTimerRef.current !== null) {
+      window.clearTimeout(jailTimerRef.current);
+      jailTimerRef.current = null;
+    }
+    setJailAlert(null);
+  }, []);
 
   // Mount Three.js BoardScene once
   useEffect(() => {
@@ -143,8 +203,23 @@ export function GameBoard({
       controller = new BoardScene({
         container,
         onSelectTile: (tileIndex) => onSelectTileRef.current(tileIndex),
+        onQuickSelectTile: (tileIndex) => {
+          const phase = latestGameRef.current.phase;
+          if (phase === 'airport_select' && onActionRef.current) {
+            onActionRef.current({ type: 'FLY_TO_TILE', tileIndex });
+          } else if (phase === 'festival_select' && onActionRef.current) {
+            onActionRef.current({ type: 'SELECT_FESTIVAL_TILE', tileIndex });
+          } else {
+            onSelectTileRef.current(tileIndex);
+          }
+        },
         onHopStep: (step) => onHopStepRef.current?.(step),
         onDiceBounce: (idx) => onDiceBounceRef.current?.(idx),
+        onSpecialSfx: (kind) => onSpecialSfxRef.current?.(kind),
+        onJailSlam: ({ playerId, reason }) => {
+          lastJailEventSeqRef.current = latestGameRef.current.eventSeq ?? lastJailEventSeqRef.current;
+          triggerJailOverlay(playerId, reason);
+        },
         onDiceReveal: (info) => {
           onDiceSettledRef.current?.(info);
           burstSeqRef.current += 1;
@@ -190,7 +265,11 @@ export function GameBoard({
       });
       sceneRef.current = controller;
       controller.setSelectedTile(latestSelectedRef.current);
-      controller.syncGame(latestGameRef.current);
+      controller.setInteractionContext(effectiveIsMyTurn, myPlayerId);
+      controller.syncGame(latestGameRef.current, {
+        isMyTurn: effectiveIsMyTurn,
+        myPlayerId,
+      });
       setWebglError(false);
     } catch {
       setWebglError(true);
@@ -205,15 +284,52 @@ export function GameBoard({
         window.clearTimeout(whisperTimerRef.current);
         whisperTimerRef.current = null;
       }
+      if (jailTimerRef.current !== null) {
+        window.clearTimeout(jailTimerRef.current);
+        jailTimerRef.current = null;
+      }
       controller?.dispose();
       sceneRef.current = null;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [triggerJailOverlay]);
 
-  // Push GameState updates synchronously before paint so animating gates fire without a 1-frame popup flash
+  // Push GameState & turn context synchronously before paint so animating gates fire without a 1-frame popup flash
   useLayoutEffect(() => {
-    sceneRef.current?.syncGame(game);
-  }, [game]);
+    sceneRef.current?.syncGame(game, {
+      isMyTurn: effectiveIsMyTurn,
+      myPlayerId,
+    });
+  }, [game, effectiveIsMyTurn, myPlayerId]);
+
+  // Fallback Jail Slam alert watcher when WebGL is unavailable or a jail event arrives without a 3D jail hop
+  useEffect(() => {
+    const seq = game.eventSeq ?? 0;
+    if (seq < lastJailEventSeqRef.current) {
+      lastJailEventSeqRef.current = seq;
+      return;
+    }
+    if (!webglError && game.lastMove?.reason === 'jail') {
+      // BoardScene's onJailSlam callback fires in exact sync with the 3D iron bars slam
+      return;
+    }
+    if (seq <= lastJailEventSeqRef.current) return;
+    const jailEv = (game.recentEvents ?? []).find(
+      (ev) => ev.seq > lastJailEventSeqRef.current && ev.kind === 'jail'
+    );
+    lastJailEventSeqRef.current = seq;
+    if (jailEv && jailEv.playerId) {
+      const lower = (jailEv.text ?? '').toLowerCase();
+      const reason =
+        lower.includes('đôi') || lower.includes('3 lần')
+          ? 'Tung xúc xắc đôi 3 lần liên tiếp!'
+          : lower.includes('thẻ')
+            ? 'Rút phải thẻ Đi Vào Tù!'
+            : jailEv.text || 'Bị đưa thẳng vào Trại Giam!';
+      onSpecialSfxRef.current?.('jailSlam');
+      triggerJailOverlay(jailEv.playerId, reason);
+    }
+  }, [game.eventSeq, game.recentEvents, game.lastMove?.reason, webglError, triggerJailOverlay]);
 
   // Sync selected tile highlight
   useEffect(() => {
@@ -274,6 +390,13 @@ export function GameBoard({
     }
   }, []);
 
+  const handleTogglePriceLabels = useCallback(() => {
+    const next = sceneRef.current?.togglePriceLabels();
+    if (next) {
+      setShowAllPrices(next === 'all');
+    }
+  }, []);
+
   const spotlightTile = TILES[displayTile] ?? TILES[0];
   const spotlightProp = game.properties[spotlightTile.index];
   const spotlightOwner = spotlightProp?.ownerId
@@ -282,8 +405,30 @@ export function GameBoard({
   const spotlightOwnerColor = spotlightOwner
     ? getRingColor(spotlightOwner.avatar.ringColor).hex
     : null;
-  const showPot = Boolean(game.rules.freeParkingPot && game.freeParkingPot > 0);
-  const currentPlayer = game.players[game.currentPlayerIndex];
+  const spotlightIsFestival = Boolean(
+    game.festival && game.festival.tileIndex === spotlightTile.index
+  );
+  const spotlightFestMult =
+    spotlightIsFestival && game.festival ? game.festival.multiplier : 1;
+
+  const spotlightRentLabel = useMemo(() => {
+    if (!spotlightOwner || !isOwnable(spotlightTile)) return null;
+    if (spotlightTile.type === 'utility') {
+      const ownedCount = GROUP_TILES.utility.filter(
+        (idx) => game.properties[idx]?.ownerId === spotlightOwner.id
+      ).length;
+      const mult =
+        (UTILITY_MULTIPLIERS[Math.max(0, Math.min(1, ownedCount - 1))] ?? 4) *
+        spotlightFestMult;
+      return `Thuê ${mult}×🎲`;
+    }
+    const rent = getEffectiveRent(game, spotlightTile.index);
+    return `Thuê $${rent.toLocaleString('en-US')}`;
+  }, [game, spotlightOwner, spotlightTile, spotlightFestMult]);
+
+  const jailedPlayer = jailAlert
+    ? game.players.find((p) => p.id === jailAlert.playerId) ?? null
+    : null;
 
   return (
     <div className="mpb-viewport">
@@ -344,19 +489,32 @@ export function GameBoard({
             />
             <span className="mpb-plaque-tile">{spotlightTile.name}</span>
             {spotlightOwnerColor ? (
-              <span
-                className="mpb-plaque-owner"
-                style={{ background: spotlightOwnerColor }}
-                title={`Chủ sở hữu: ${spotlightOwner?.name ?? ''}`}
-              />
+              <>
+                <span
+                  className="mpb-plaque-owner"
+                  style={{ background: spotlightOwnerColor }}
+                  title={`Chủ sở hữu: ${spotlightOwner?.name ?? ''}`}
+                />
+                {spotlightRentLabel && (
+                  <span className="mpb-plaque-price mp-num">{spotlightRentLabel}</span>
+                )}
+              </>
             ) : isOwnable(spotlightTile) && typeof spotlightTile.price === 'number' ? (
               <span className="mpb-plaque-price mp-num">
                 • ${spotlightTile.price.toLocaleString('en-US')}
               </span>
+            ) : spotlightTile.type === 'airport' ? (
+              <span className="mpb-plaque-price">✈️ Bay tự do</span>
+            ) : spotlightTile.type === 'festival' ? (
+              <span className="mpb-plaque-price">🏆 ×2→×5</span>
+            ) : spotlightTile.type === 'tax' && spotlightTile.taxAmount ? (
+              <span className="mpb-plaque-price mp-num">
+                -${spotlightTile.taxAmount.toLocaleString('en-US')}
+              </span>
             ) : null}
-            {showPot && (
-              <span className="mpb-plaque-pot mp-num">
-                Quỹ ${game.freeParkingPot.toLocaleString('en-US')}
+            {spotlightIsFestival && (
+              <span className="mpb-plaque-fest mp-num">
+                🏆 ×{spotlightFestMult}
               </span>
             )}
           </button>
@@ -368,7 +526,7 @@ export function GameBoard({
           )}
         </div>
 
-        {/* Subtle middle-right floating camera gem controls */}
+        {/* Subtle upper-right floating camera & illuminated 3D price gem controls */}
         {!webglError && (
           <div className="mpb-cam-controls">
             <button
@@ -390,13 +548,27 @@ export function GameBoard({
             >
               <Focus size={16} strokeWidth={2.5} />
             </button>
+            <button
+              type="button"
+              className={`mpb-cam-btn mpb-cam-btn--price ${showAllPrices ? 'is-active' : ''}`}
+              onClick={handleTogglePriceLabels}
+              title={
+                showAllPrices
+                  ? 'Đang hiện giá 3D tất cả ô (Chạm về chế độ thông minh)'
+                  : 'Hiện giá 3D trên tất cả ô đất'
+              }
+              aria-label="Hiện giá 3D"
+              aria-pressed={showAllPrices}
+            >
+              <span className="mpb-cam-dollar">$</span>
+            </button>
           </div>
         )}
 
         {/* Projected 3D-to-2D floating texts & speech-bubble emotes */}
         {projectedPlayers.map((playerId) => {
-          const emotes = activeEmotes.filter((e) => e.playerId === playerId);
-          const texts = floatingTexts.filter((f) => f.playerId === playerId);
+          const emotes = activeEmotes.filter((e) => e.playerId === playerId).slice(-2);
+          const texts = floatingTexts.filter((f) => f.playerId === playerId).slice(-3);
           return (
             <div
               key={playerId}
@@ -436,6 +608,56 @@ export function GameBoard({
                   ? '✨ ĐÔI! THÊM LƯỢT! ✨'
                   : `${diceBurst.dice[0]} + ${diceBurst.dice[1]} • ĐỔ XÚC XẮC`}
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Realistic 1.8s Jail Slam Alert Overlay */}
+        {jailAlert && (
+          <div
+            key={jailAlert.key}
+            className="mpb-jail-slam-overlay"
+            role="alert"
+            onClick={dismissJailOverlay}
+          >
+            <div className="mpb-jail-siren-glow" aria-hidden="true" />
+            <div className="mpb-jail-bars-curtain" aria-hidden="true">
+              <div className="mpb-jail-crossbar mpb-jail-crossbar--top" />
+              <div className="mpb-jail-bars-grid">
+                <span className="mpb-iron-bar" />
+                <span className="mpb-iron-bar" />
+                <span className="mpb-iron-bar" />
+                <span className="mpb-iron-bar" />
+                <span className="mpb-iron-bar" />
+                <span className="mpb-iron-bar" />
+              </div>
+              <div className="mpb-jail-crossbar mpb-jail-crossbar--bot" />
+            </div>
+
+            <div className="mpb-jail-slam-card">
+              <div className="mpb-jail-tape-banner">
+                <span>🚔 VÀO TÙ RỒI!</span>
+              </div>
+              <div className="mpb-jail-slam-mugshot">
+                {jailedPlayer && (
+                  <MascotAvatar
+                    avatar={jailedPlayer.avatar}
+                    size={68}
+                    showRing
+                    mood="jail"
+                  />
+                )}
+                <div className="mpb-mugshot-bars mpb-mugshot-bars--lg" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                </div>
+              </div>
+              {jailedPlayer && (
+                <div className="mpb-jail-slam-name">{jailedPlayer.name}</div>
+              )}
+              <div className="mpb-jail-slam-reason">{jailAlert.reason}</div>
             </div>
           </div>
         )}

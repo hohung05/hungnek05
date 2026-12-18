@@ -20,9 +20,12 @@ import {
 } from './constants';
 import type { TileLayout } from './constants';
 import {
+  createBeamGradientTexture,
   createCardBackTexture,
   createCenterPlazaTexture,
-  createMortgagedTexture,
+  createHazardStripeTexture,
+  createPriceBadgeTexture,
+  createPropertyBarTexture,
   createRingTexture,
   createSoftGlowTexture,
   createStarTexture,
@@ -33,6 +36,7 @@ import { disposeObject3D } from './buildings';
 export { OCEAN_HORIZON_COLOR, OCEAN_HORIZON_HEX } from './constants';
 
 export type TileHighlightMode = 'none' | 'active' | 'selected' | 'target';
+export type PriceDisplayMode = 'smart' | 'all';
 
 export interface TileMeshHandle {
   index: number;
@@ -48,8 +52,17 @@ export interface WorldEnvironment {
     community: THREE.Group;
   };
   update(dt: number, t: number): void;
-  setTileOwner(index: number, ringHex: string | null, mortgaged: boolean): void;
+  setTileOwner(
+    index: number,
+    ringHex: string | null,
+    rentOrMortgaged?: string | boolean,
+    festivalMult?: number
+  ): void;
   setTileHighlight(index: number, mode: TileHighlightMode): void;
+  setTileSelectHighlight(indices: number[], colorHex?: string): void;
+  setPriceDisplayMode(mode: PriceDisplayMode): void;
+  getPriceDisplayMode(): PriceDisplayMode;
+  setJailOccupied(occupied: boolean): void;
   triggerTileDip(index: number, strength?: number): void;
   pulseDeck(deck: 'chance' | 'community'): void;
   dispose(): void;
@@ -673,261 +686,713 @@ function buildGoDiorama(
   return g;
 }
 
+interface JailBeaconRig {
+  redMat: THREE.MeshStandardMaterial;
+  blueMat: THREE.MeshStandardMaterial;
+  redHalo: THREE.Sprite;
+  blueHalo: THREE.Sprite;
+  redCone: THREE.Mesh;
+  blueCone: THREE.Mesh;
+  beaconMount: THREE.Group;
+}
+
+interface AirportAnimRig {
+  ledMats: THREE.MeshStandardMaterial[];
+  jetGroup: THREE.Group;
+  radarDish: THREE.Object3D;
+  warningMat: THREE.MeshStandardMaterial;
+}
+
+interface FestivalAnimRig {
+  trophyGroup: THREE.Group;
+  starGem: THREE.Object3D;
+  floodCones: THREE.MeshBasicMaterial[];
+}
+
 function buildJailDiorama(
   mats: WorldMaterials,
-  crownList: THREE.Object3D[]
-): THREE.Group {
+  glowTex: THREE.Texture,
+  beamTex: THREE.Texture
+): { group: THREE.Group; beacons: JailBeaconRig } {
   const g = new THREE.Group();
 
-  // Cute mini mossy island mound + tiny tropical palm on the outer-back corner
-  const mound = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), mats.grassTop);
-  mound.scale.set(1.2, 0.48, 1.2);
-  mound.position.set(-0.62, 0.05, -0.62);
-  mound.castShadow = true;
-  g.add(mound);
+  // Miniature corner security bollard on outer-back (-0.58, -0.58), clear of Just Visiting lane
+  const bollard = new THREE.Group();
+  bollard.position.set(-0.58, 0, -0.58);
+  const bBase = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.08, 8), mats.iron);
+  bBase.position.y = 0.04;
+  bollard.add(bBase);
+  const bPost = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.34, 8), mats.slate);
+  bPost.position.y = 0.24;
+  bPost.castShadow = true;
+  bollard.add(bPost);
+  const bCap = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 6), mats.goldBright);
+  bCap.position.y = 0.42;
+  bollard.add(bCap);
+  g.add(bollard);
 
-  const miniPalm = createPalmTree(mats, 1.05, -0.26, -0.22, crownList);
-  miniPalm.position.set(-0.64, 0.12, -0.64);
-  miniPalm.scale.setScalar(0.62);
-  g.add(miniPalm);
-
-  // Cute open wooden/iron jailhouse cell frame centered at inner-back (+0.22, -0.22)
+  // Realistic 3D Prison Cell centered on inner-back (+0.22, -0.22)
   const cell = new THREE.Group();
   cell.position.set(0.22, 0, -0.22);
   g.add(cell);
 
-  const half = 0.41;
-  const h = 0.78;
-  const postGeo = new THREE.BoxGeometry(0.085, h, 0.085);
-  for (const sx of [-half, half] as const) {
-    for (const sz of [-half, half] as const) {
-      const post = new THREE.Mesh(postGeo, mats.terracotta);
-      post.position.set(sx, h / 2, sz);
-      post.castShadow = true;
-      cell.add(post);
+  const half = 0.43;
+  const wallH = 0.84;
+
+  // Raised dark-stone concrete slab base
+  const slabMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.84,
+    metalness: 0.08,
+  });
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.08, 0.068, half * 2 + 0.08), slabMat);
+  slab.position.y = 0.034;
+  slab.receiveShadow = true;
+  slab.castShadow = true;
+  cell.add(slab);
+
+  // Yellow-and-black hazard stripe trim along front (+Z & +X) cell thresholds!
+  const hazardTex = createHazardStripeTexture();
+  const hazardMat = new THREE.MeshStandardMaterial({
+    map: hazardTex,
+    roughness: 0.45,
+    metalness: 0.1,
+  });
+  const trimFrontZ = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.12, 0.05, 0.055), hazardMat);
+  trimFrontZ.position.set(0, 0.045, half + 0.045);
+  cell.add(trimFrontZ);
+
+  const trimFrontX = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.05, half * 2 + 0.12), hazardMat);
+  trimFrontX.position.set(half + 0.045, 0.045, 0);
+  cell.add(trimFrontX);
+
+  // Concrete back corner guard-walls (-Z and -X) with recessed barred prison windows!
+  const concreteMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.86,
+    metalness: 0.06,
+  });
+  const darkRecessMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.9,
+  });
+  const darkIronMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.3,
+    metalness: 0.85,
+  });
+
+  // Back -Z concrete guard wall + small barred cell window
+  const backWallZ = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.06, wallH, 0.078), concreteMat);
+  backWallZ.position.set(0, wallH / 2 + 0.05, -half);
+  backWallZ.castShadow = true;
+  backWallZ.receiveShadow = true;
+  cell.add(backWallZ);
+
+  const backWallX = new THREE.Mesh(new THREE.BoxGeometry(0.078, wallH, half * 2 + 0.06), concreteMat);
+  backWallX.position.set(-half, wallH / 2 + 0.05, 0);
+  backWallX.castShadow = true;
+  backWallX.receiveShadow = true;
+  cell.add(backWallX);
+
+  // Guard wall top coping stone ledges
+  const copingZ = new THREE.Mesh(new THREE.BoxGeometry(half * 2 + 0.12, 0.055, 0.12), slabMat);
+  copingZ.position.set(0, wallH + 0.07, -half);
+  cell.add(copingZ);
+  const copingX = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.055, half * 2 + 0.12), slabMat);
+  copingX.position.set(-half, wallH + 0.07, 0);
+  cell.add(copingX);
+
+  // Recessed barred windows on both back walls
+  const winBarGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.22, 6);
+  for (const wallSide of ['z', 'x'] as const) {
+    const wg = new THREE.Group();
+    if (wallSide === 'z') {
+      wg.position.set(0.02, 0.58, -half + 0.041);
+    } else {
+      wg.position.set(-half + 0.041, 0.58, 0.02);
+      wg.rotation.y = Math.PI / 2;
     }
-  }
-
-  // Top iron perimeter lintel beams (leave center ceiling open so inmate head peeks cleanly!)
-  const beamGeo = new THREE.BoxGeometry(half * 2 + 0.1, 0.07, 0.08);
-  for (const sz of [-half, half] as const) {
-    const b = new THREE.Mesh(beamGeo, mats.iron);
-    b.position.set(0, h + 0.02, sz);
-    cell.add(b);
-  }
-  for (const sx of [-half, half] as const) {
-    const b = new THREE.Mesh(beamGeo, mats.iron);
-    b.rotation.y = Math.PI / 2;
-    b.position.set(sx, h + 0.02, 0);
-    cell.add(b);
-  }
-
-  // Slim spaced iron bars on 3 outer/side faces (front-right facing camera stays extra crisp & airy)
-  const barGeo = new THREE.CylinderGeometry(0.015, 0.015, h, 6);
-  for (const off of [-0.22, 0, 0.22] as const) {
-    // Back (-Z) and Left (-X)
-    const b1 = new THREE.Mesh(barGeo, mats.iron);
-    b1.position.set(off, h / 2, -half);
-    cell.add(b1);
-
-    const b2 = new THREE.Mesh(barGeo, mats.iron);
-    b2.position.set(-half, h / 2, off);
-    cell.add(b2);
-  }
-  // Low cute front knee-bars on +Z and +X so inmates remain unmistakably adorable & visible
-  const lowBarGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.36, 6);
-  for (const off of [-0.2, 0, 0.2] as const) {
-    const f1 = new THREE.Mesh(lowBarGeo, mats.iron);
-    f1.position.set(off, 0.18, half);
-    cell.add(f1);
-    const f2 = new THREE.Mesh(lowBarGeo, mats.iron);
-    f2.position.set(half, 0.18, off);
-    cell.add(f2);
-  }
-
-  // Small decorative golden padlock badge on top-front corner post
-  const badge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 0.05), mats.goldBright);
-  badge.position.set(0.28, h + 0.02, half + 0.04);
-  cell.add(badge);
-
-  return g;
-}
-
-function buildFreeParkingDiorama(mats: WorldMaterials): THREE.Group {
-  const g = new THREE.Group();
-
-  // Elevated festive stage perched at outer-top (-0.34, -0.34)
-  const stage = new THREE.Group();
-  stage.position.set(-0.34, 0, -0.34);
-  stage.rotation.y = Math.PI / 4;
-  g.add(stage);
-
-  const deck = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.62, 0.14, 14), mats.ivory);
-  deck.position.y = 0.07;
-  deck.castShadow = true;
-  deck.receiveShadow = true;
-  stage.add(deck);
-
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.032, 8, 24), mats.goldBright);
-  rim.rotation.x = Math.PI / 2;
-  rim.position.y = 0.14;
-  stage.add(rim);
-
-  // Two slender golden rear poles supporting a cheerful striped festival canopy
-  const poleGeo = new THREE.CylinderGeometry(0.028, 0.034, 1.02, 8);
-  for (const sx of [-0.36, 0.36] as const) {
-    const pole = new THREE.Mesh(poleGeo, mats.goldBright);
-    pole.position.set(sx, 0.62, -0.22);
-    pole.castShadow = true;
-    stage.add(pole);
-  }
-
-  // Alternating colored striped canopy awning dome
-  const canopyGroup = new THREE.Group();
-  canopyGroup.position.set(0, 1.12, -0.08);
-  stage.add(canopyGroup);
-  const segCount = 8;
-  const canopyMats = [mats.crimson, mats.ivory, mats.teal, mats.goldBright];
-  for (let i = 0; i < segCount; i++) {
-    const segGeo = new THREE.ConeGeometry(
-      0.56,
-      0.34,
-      2,
-      1,
-      false,
-      (i / segCount) * Math.PI * 2,
-      (Math.PI * 2) / segCount
-    );
-    const seg = new THREE.Mesh(segGeo, canopyMats[i % canopyMats.length]);
-    seg.castShadow = true;
-    canopyGroup.add(seg);
-  }
-  const finial = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), mats.goldBright);
-  finial.position.y = 0.22;
-  canopyGroup.add(finial);
-
-  // Cute glossy miniature 3D toy car parked proudly on the stage!
-  const car = new THREE.Group();
-  car.position.set(0, 0.14, 0.06);
-  car.rotation.y = 0.18;
-  stage.add(car);
-
-  const chassis = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.16, 0.32, 2, 0.05), mats.crimson);
-  chassis.position.y = 0.13;
-  chassis.castShadow = true;
-  car.add(chassis);
-
-  const cabin = new THREE.Mesh(new RoundedBoxGeometry(0.32, 0.15, 0.26, 2, 0.05), mats.ivory);
-  cabin.position.set(-0.02, 0.26, 0);
-  cabin.castShadow = true;
-  car.add(cabin);
-
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.09, 0.27), mats.glass);
-  windshield.position.set(-0.02, 0.255, 0);
-  car.add(windshield);
-
-  // Bumpers & glowing headlights
-  for (const sx of [-0.29, 0.29] as const) {
-    const bumper = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.05, 0.3), mats.goldBright);
-    bumper.position.set(sx, 0.09, 0);
-    car.add(bumper);
-  }
-  const lightGeo = new THREE.SphereGeometry(0.036, 8, 6);
-  for (const sz of [-0.09, 0.09] as const) {
-    const hl = new THREE.Mesh(lightGeo, mats.lampGlow);
-    hl.position.set(0.28, 0.15, sz);
-    car.add(hl);
-  }
-
-  // 4 cute chunky wheels with golden hubcaps
-  const wheelGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.06, 12);
-  const hubGeo = new THREE.CylinderGeometry(0.038, 0.038, 0.066, 10);
-  for (const sx of [-0.16, 0.16] as const) {
-    for (const sz of [-0.16, 0.16] as const) {
-      const w = new THREE.Mesh(wheelGeo, mats.iron);
-      w.rotation.x = Math.PI / 2;
-      w.position.set(sx, 0.075, sz);
-      car.add(w);
-      const h = new THREE.Mesh(hubGeo, mats.goldBright);
-      h.rotation.x = Math.PI / 2;
-      h.position.set(sx, 0.075, sz);
-      car.add(h);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.025), darkIronMat);
+    wg.add(frame);
+    const hole = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.18, 0.03), darkRecessMat);
+    wg.add(hole);
+    for (const bx of [-0.07, 0, 0.07] as const) {
+      const wb = new THREE.Mesh(winBarGeo, mats.iron);
+      wb.position.set(bx, 0, 0.012);
+      wg.add(wb);
     }
+    cell.add(wg);
   }
 
-  return g;
-}
+  // Heavy welded charcoal-iron corner posts on front corners (+X,+Z), (+X,-Z), (-X,+Z)
+  const postGeo = new THREE.BoxGeometry(0.078, wallH + 0.06, 0.078);
+  for (const [sx, sz] of [
+    [half, half],
+    [half, -half],
+    [-half, half],
+  ] as const) {
+    const post = new THREE.Mesh(postGeo, darkIronMat);
+    post.position.set(sx, (wallH + 0.06) / 2 + 0.04, sz);
+    post.castShadow = true;
+    cell.add(post);
+  }
 
-function buildGoToJailDiorama(
-  mats: WorldMaterials,
-  spinners: THREE.Object3D[]
-): THREE.Group {
-  const g = new THREE.Group();
+  // Front top iron lintel beams + horizontal mid-crossbeams
+  const lintelGeo = new THREE.BoxGeometry(half * 2 + 0.1, 0.075, 0.075);
+  const crossGeo = new THREE.BoxGeometry(half * 2 + 0.04, 0.038, 0.038);
 
-  // Glowing rotating portal ring on the front-inner pad (-0.14, +0.14)
-  const portalMat = new THREE.MeshBasicMaterial({
-    map: createRingTexture('#7dd3fc'),
-    color: 0xffe066,
+  const topBeamZ = new THREE.Mesh(lintelGeo, darkIronMat);
+  topBeamZ.position.set(0, wallH + 0.06, half);
+  cell.add(topBeamZ);
+
+  const topBeamX = new THREE.Mesh(lintelGeo, darkIronMat);
+  topBeamX.rotation.y = Math.PI / 2;
+  topBeamX.position.set(half, wallH + 0.06, 0);
+  cell.add(topBeamX);
+
+  const midBeamZ = new THREE.Mesh(crossGeo, darkIronMat);
+  midBeamZ.position.set(0, 0.44, half);
+  cell.add(midBeamZ);
+
+  const midBeamX = new THREE.Mesh(crossGeo, darkIronMat);
+  midBeamX.rotation.y = Math.PI / 2;
+  midBeamX.position.set(half, 0.44, 0);
+  cell.add(midBeamX);
+
+  // Thick welded charcoal-iron vertical bars on front +Z and +X faces (cleanly spaced so mascot shines through!)
+  const fullBarGeo = new THREE.CylinderGeometry(0.018, 0.018, wallH, 8);
+  for (const off of [-0.26, -0.09, 0.09, 0.26] as const) {
+    const bz = new THREE.Mesh(fullBarGeo, darkIronMat);
+    bz.position.set(off, wallH / 2 + 0.05, half);
+    bz.castShadow = true;
+    cell.add(bz);
+
+    const bx = new THREE.Mesh(fullBarGeo, darkIronMat);
+    bx.position.set(half, wallH / 2 + 0.05, off);
+    bx.castShadow = true;
+    cell.add(bx);
+  }
+
+  // Arched iron top gate frame crowning the front diagonal facing camera (+X, +Z)
+  const archFrame = new THREE.Mesh(
+    new THREE.TorusGeometry(0.32, 0.034, 8, 22, Math.PI),
+    darkIronMat
+  );
+  archFrame.position.set(0.14, wallH + 0.08, 0.14);
+  archFrame.rotation.y = Math.PI / 4;
+  cell.add(archFrame);
+
+  // Shiny brass padlock on the front gate junction (+0.26, 0.44, half+0.04)
+  const lockGroup = new THREE.Group();
+  lockGroup.position.set(0.24, 0.44, half + 0.042);
+  const lockBody = new THREE.Mesh(new RoundedBoxGeometry(0.13, 0.12, 0.05, 1, 0.015), mats.goldBright);
+  lockGroup.add(lockBody);
+  const lockShackle = new THREE.Mesh(
+    new THREE.TorusGeometry(0.042, 0.013, 6, 14, Math.PI),
+    mats.iron
+  );
+  lockShackle.position.y = 0.06;
+  lockGroup.add(lockShackle);
+  const keyhole = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.056, 8), darkIronMat);
+  keyhole.rotation.x = Math.PI / 2;
+  lockGroup.add(keyhole);
+  cell.add(lockGroup);
+
+  // Twin Flashing RED & BLUE Police Patrol Beacon Lights mounted atop the iron roof frame!
+  const beaconMount = new THREE.Group();
+  beaconMount.position.set(-0.08, wallH + 0.11, -0.08);
+  beaconMount.rotation.y = Math.PI / 4;
+  cell.add(beaconMount);
+
+  const barBase = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.14), darkIronMat);
+  beaconMount.add(barBase);
+
+  const redMat = new THREE.MeshStandardMaterial({
+    color: 0xff2a3b,
+    roughness: 0.16,
+    metalness: 0.12,
+    emissive: 0xff1e2d,
+    emissiveIntensity: 1.6,
+  });
+  const blueMat = new THREE.MeshStandardMaterial({
+    color: 0x2563eb,
+    roughness: 0.16,
+    metalness: 0.12,
+    emissive: 0x1d7dfa,
+    emissiveIntensity: 1.6,
+  });
+
+  const domeGeo = new THREE.CylinderGeometry(0.062, 0.072, 0.11, 10);
+  const redDome = new THREE.Mesh(domeGeo, redMat);
+  redDome.position.set(-0.18, 0.075, 0);
+  beaconMount.add(redDome);
+
+  const blueDome = new THREE.Mesh(domeGeo, blueMat);
+  blueDome.position.set(0.18, 0.075, 0);
+  beaconMount.add(blueDome);
+
+  const redHaloMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0xff2a3b,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.65,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const portal = new THREE.Mesh(new THREE.PlaneGeometry(1.08, 1.08), portalMat);
-  portal.rotation.x = -Math.PI / 2;
-  portal.position.set(-0.14, 0.022, 0.14);
-  portal.renderOrder = 3;
-  portal.userData.spinZ = true;
-  g.add(portal);
-  spinners.push(portal);
+  const redHalo = new THREE.Sprite(redHaloMat);
+  redHalo.position.set(-0.18, 0.1, 0);
+  redHalo.scale.setScalar(0.56);
+  redHalo.renderOrder = 6;
+  beaconMount.add(redHalo);
 
-  // Dramatic gleaming blue-gold constable archway on outer-right-top (+0.28, -0.28)
-  const archGroup = new THREE.Group();
-  archGroup.position.set(0.28, 0, -0.28);
-  archGroup.rotation.y = Math.PI / 4;
-  g.add(archGroup);
+  const blueHaloMat = new THREE.SpriteMaterial({
+    map: glowTex,
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.65,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const blueHalo = new THREE.Sprite(blueHaloMat);
+  blueHalo.position.set(0.18, 0.1, 0);
+  blueHalo.scale.setScalar(0.56);
+  blueHalo.renderOrder = 6;
+  beaconMount.add(blueHalo);
 
-  const pGeo = new THREE.CylinderGeometry(0.068, 0.088, 0.96, 8);
-  for (const sx of [-0.42, 0.42] as const) {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.12, 8), mats.gold);
-    base.position.set(sx, 0.06, 0);
-    archGroup.add(base);
+  // Angled rotating patrol light cones
+  const patrolConeGeo = new THREE.ConeGeometry(0.28, 0.85, 14, 1, true);
+  patrolConeGeo.translate(0, 0.425, 0);
+  const redConeMat = new THREE.MeshBasicMaterial({
+    map: beamTex,
+    color: 0xff2a3b,
+    transparent: true,
+    opacity: 0.25,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const redCone = new THREE.Mesh(patrolConeGeo, redConeMat);
+  redCone.position.set(-0.18, 0.09, 0);
+  redCone.rotation.z = 0.55;
+  redCone.renderOrder = 5;
+  beaconMount.add(redCone);
 
-    const col = new THREE.Mesh(pGeo, mats.sapphire);
-    col.position.set(sx, 0.56, 0);
-    col.castShadow = true;
-    archGroup.add(col);
+  const blueConeMat = new THREE.MeshBasicMaterial({
+    map: beamTex,
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.25,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const blueCone = new THREE.Mesh(patrolConeGeo, blueConeMat);
+  blueCone.position.set(0.18, 0.09, 0);
+  blueCone.rotation.z = -0.55;
+  blueCone.renderOrder = 5;
+  beaconMount.add(blueCone);
+
+  return {
+    group: g,
+    beacons: {
+      redMat,
+      blueMat,
+      redHalo,
+      blueHalo,
+      redCone,
+      blueCone,
+      beaconMount,
+    },
+  };
+}
+
+function buildAirportDiorama(
+  mats: WorldMaterials,
+  spinners: THREE.Object3D[]
+): { group: THREE.Group; anim: AirportAnimRig } {
+  const g = new THREE.Group();
+
+  // Dark-slate beveled runway deck across outer-top (-0.22, -0.22), keeping front-inner (+0.24, +0.24) open!
+  const runway = new THREE.Group();
+  runway.position.set(-0.22, 0, -0.22);
+  runway.rotation.y = Math.PI / 4;
+  g.add(runway);
+
+  const tarmacMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.72,
+    metalness: 0.14,
+  });
+  const deck = new THREE.Mesh(new RoundedBoxGeometry(1.36, 0.075, 0.48, 1, 0.018), tarmacMat);
+  deck.position.y = 0.038;
+  deck.castShadow = true;
+  deck.receiveShadow = true;
+  runway.add(deck);
+
+  // Crisp white dashed centerline stripes
+  const stripeMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.35,
+    emissive: 0xe2e8f0,
+    emissiveIntensity: 0.12,
+  });
+  const dashGeo = new THREE.BoxGeometry(0.14, 0.008, 0.036);
+  for (const dx of [-0.46, -0.23, 0, 0.23, 0.46] as const) {
+    const dash = new THREE.Mesh(dashGeo, stripeMat);
+    dash.position.set(dx, 0.078, 0);
+    runway.add(dash);
   }
 
-  const arch = new THREE.Mesh(
-    new THREE.TorusGeometry(0.42, 0.052, 8, 22, Math.PI),
+  // Pulsing cyan-gold runway edge LED studs (sequential wave in update!)
+  const ledGeo = new THREE.SphereGeometry(0.026, 8, 6);
+  const ledMats: THREE.MeshStandardMaterial[] = [];
+  const ledPositions = [-0.54, -0.27, 0, 0.27, 0.54];
+  for (let idx = 0; idx < ledPositions.length; idx++) {
+    const isCyan = idx % 2 === 0;
+    const lMat = new THREE.MeshStandardMaterial({
+      color: isCyan ? 0x38bdf8 : 0xfde047,
+      emissive: isCyan ? 0x0ea5e9 : 0xf59e0b,
+      emissiveIntensity: 1.2,
+      roughness: 0.15,
+    });
+    ledMats.push(lMat);
+    for (const sz of [-0.21, 0.21] as const) {
+      const led = new THREE.Mesh(ledGeo, lMat);
+      led.position.set(ledPositions[idx], 0.086, sz);
+      runway.add(led);
+    }
+  }
+
+  // Miniature Air Traffic Control Tower perched at outer-back (-0.48, 0, -0.48)
+  const tower = new THREE.Group();
+  tower.position.set(-0.48, 0, -0.48);
+  g.add(tower);
+
+  const whiteTowerMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.32,
+    metalness: 0.08,
+  });
+  const cyanAccentMat = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9,
+    roughness: 0.22,
+    metalness: 0.25,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.32,
+  });
+  const towerGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x7dd3fc,
+    roughness: 0.08,
+    metalness: 0.3,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.65,
+  });
+
+  const tBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.14, 8), mats.slate);
+  tBase.position.y = 0.07;
+  tBase.castShadow = true;
+  tower.add(tBase);
+
+  const tShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.155, 0.72, 8), whiteTowerMat);
+  tShaft.position.y = 0.48;
+  tShaft.castShadow = true;
+  tower.add(tShaft);
+
+  const tCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.11, 0.1, 8), cyanAccentMat);
+  tCollar.position.y = 0.87;
+  tower.add(tCollar);
+
+  // Glowing cyan observation cab
+  const cab = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.175, 0.19, 8), towerGlassMat);
+  cab.position.y = 1.01;
+  cab.castShadow = true;
+  tower.add(cab);
+
+  const roof = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.24, 0.08, 8), mats.slate);
+  roof.position.y = 1.14;
+  tower.add(roof);
+
+  // Slowly spinning roof radar dish + red aviation warning beacon
+  const radarDish = new THREE.Group();
+  radarDish.position.y = 1.24;
+  const rMast = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.018, 0.12, 6), mats.iron);
+  radarDish.add(rMast);
+  const rBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 0.025), whiteTowerMat);
+  rBar.position.y = 0.06;
+  radarDish.add(rBar);
+  const rTrim = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.018, 0.03), cyanAccentMat);
+  rTrim.position.y = 0.06;
+  radarDish.add(rTrim);
+  tower.add(radarDish);
+  spinners.push(radarDish);
+
+  const warningMat = new THREE.MeshStandardMaterial({
+    color: 0xff3b3b,
+    emissive: 0xff1e1e,
+    emissiveIntensity: 1.5,
+    roughness: 0.2,
+  });
+  const warningBulb = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), warningMat);
+  warningBulb.position.y = 1.35;
+  tower.add(warningBulb);
+
+  // Cute glossy stylized 3D Jet Airplane parked on the runway ready for takeoff!
+  const jetGroup = new THREE.Group();
+  jetGroup.position.set(0.06, 0.18, 0.02);
+  jetGroup.rotation.y = 0.22;
+  jetGroup.rotation.z = 0.07; // slight confident nose-up tilt!
+  runway.add(jetGroup);
+
+  const fuselageMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.18,
+    metalness: 0.14,
+  });
+  const fuselage = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.36, 8, 14), fuselageMat);
+  fuselage.rotation.z = Math.PI / 2;
+  fuselage.castShadow = true;
+  jetGroup.add(fuselage);
+
+  // Cyan racing stripe along fuselage
+  const fuseBand = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 0.24, 12), cyanAccentMat);
+  fuseBand.rotation.z = Math.PI / 2;
+  fuseBand.scale.set(1, 1, 0.35);
+  jetGroup.add(fuseBand);
+
+  // Glossy dark-cyan cockpit windshield
+  const cockpit = new THREE.Mesh(new THREE.SphereGeometry(0.072, 10, 8), towerGlassMat);
+  cockpit.scale.set(1.15, 0.62, 0.85);
+  cockpit.position.set(0.14, 0.042, 0);
+  jetGroup.add(cockpit);
+
+  // Swept main wings + twin mini engine pods
+  const wingShape = new THREE.Shape();
+  wingShape.moveTo(0.08, 0);
+  wingShape.lineTo(-0.08, 0.34);
+  wingShape.lineTo(-0.18, 0.32);
+  wingShape.lineTo(-0.1, 0);
+  wingShape.lineTo(-0.18, -0.32);
+  wingShape.lineTo(-0.08, -0.34);
+  wingShape.closePath();
+  const wingGeo = new THREE.ExtrudeGeometry(wingShape, {
+    depth: 0.026,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.008,
+    bevelSegments: 1,
+  });
+  wingGeo.rotateX(Math.PI / 2);
+  const wings = new THREE.Mesh(wingGeo, fuselageMat);
+  wings.position.set(0.02, 0.005, 0);
+  wings.castShadow = true;
+  jetGroup.add(wings);
+
+  const engineGeo = new THREE.CylinderGeometry(0.028, 0.024, 0.12, 8);
+  for (const sz of [-0.15, 0.15] as const) {
+    const eng = new THREE.Mesh(engineGeo, cyanAccentMat);
+    eng.rotation.z = Math.PI / 2;
+    eng.position.set(-0.02, -0.032, sz);
+    jetGroup.add(eng);
+  }
+
+  // Swept upright cyan tailfin + rear horizontal stabilizers
+  const finShape = new THREE.Shape();
+  finShape.moveTo(-0.08, 0);
+  finShape.lineTo(-0.24, 0);
+  finShape.lineTo(-0.28, 0.19);
+  finShape.lineTo(-0.18, 0.19);
+  finShape.closePath();
+  const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.024, bevelEnabled: false });
+  finGeo.translate(0, 0, -0.012);
+  const tailFin = new THREE.Mesh(finGeo, cyanAccentMat);
+  tailFin.position.set(0, 0.04, 0);
+  tailFin.castShadow = true;
+  jetGroup.add(tailFin);
+
+  const tailStab = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.018, 0.24), fuselageMat);
+  tailStab.position.set(-0.21, 0.025, 0);
+  jetGroup.add(tailStab);
+
+  return {
+    group: g,
+    anim: {
+      ledMats,
+      jetGroup,
+      radarDish,
+      warningMat,
+    },
+  };
+}
+
+function buildFestivalDiorama(
+  mats: WorldMaterials,
+  spinners: THREE.Object3D[],
+  beamTex: THREE.Texture
+): { group: THREE.Group; anim: FestivalAnimRig } {
+  const g = new THREE.Group();
+
+  // Glowing golden championship floor ring on front-inner pad (-0.16, +0.16), clear for mascots!
+  const plazaRingMat = new THREE.MeshBasicMaterial({
+    map: createRingTexture('#ffd43b'),
+    color: 0xffe066,
+    transparent: true,
+    opacity: 0.8,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const plazaRing = new THREE.Mesh(new THREE.PlaneGeometry(1.06, 1.06), plazaRingMat);
+  plazaRing.rotation.x = -Math.PI / 2;
+  plazaRing.position.set(-0.16, 0.022, 0.16);
+  plazaRing.renderOrder = 3;
+  plazaRing.userData.spinZ = true;
+  g.add(plazaRing);
+  spinners.push(plazaRing);
+
+  // Gleaming 3D Festival / World Championship Stage at outer-right-top (+0.26, 0, -0.26)
+  const stage = new THREE.Group();
+  stage.position.set(0.26, 0, -0.26);
+  stage.rotation.y = Math.PI / 4;
+  g.add(stage);
+
+  // Tiered ivory-and-gold circular podium with royal-crimson carpet trim!
+  const tier1 = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.52, 0.12, 18), mats.ivory);
+  tier1.position.y = 0.06;
+  tier1.castShadow = true;
+  tier1.receiveShadow = true;
+  stage.add(tier1);
+
+  const carpet1 = new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.45, 0.03, 18), mats.crimson);
+  carpet1.position.y = 0.13;
+  stage.add(carpet1);
+
+  const rim1 = new THREE.Mesh(new THREE.TorusGeometry(0.465, 0.024, 8, 28), mats.goldBright);
+  rim1.rotation.x = Math.PI / 2;
+  rim1.position.y = 0.125;
+  stage.add(rim1);
+
+  const tier2 = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.12, 16), mats.ivory);
+  tier2.position.y = 0.2;
+  tier2.castShadow = true;
+  stage.add(tier2);
+
+  const carpet2 = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.31, 0.026, 16), mats.crimson);
+  carpet2.position.y = 0.268;
+  stage.add(carpet2);
+
+  const rim2 = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.02, 8, 24), mats.goldBright);
+  rim2.rotation.x = Math.PI / 2;
+  rim2.position.y = 0.265;
+  stage.add(rim2);
+
+  // Giant gleaming metallic 3D Golden Trophy Cup (slowly spins & bobs!)
+  const trophyGroup = new THREE.Group();
+  trophyGroup.position.set(0, 0.32, 0);
+  stage.add(trophyGroup);
+
+  const trophyBase = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, 0.1, 12), mats.bronze);
+  trophyBase.position.y = 0.05;
+  trophyGroup.add(trophyBase);
+
+  const trophyPlaque = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.05, 0.16), mats.goldBright);
+  trophyPlaque.position.y = 0.05;
+  trophyGroup.add(trophyPlaque);
+
+  // Chalice silhouette using LatheGeometry
+  const cupPts = [
+    new THREE.Vector2(0.085, 0.0),
+    new THREE.Vector2(0.04, 0.06),
+    new THREE.Vector2(0.036, 0.15),
+    new THREE.Vector2(0.12, 0.24),
+    new THREE.Vector2(0.175, 0.38),
+    new THREE.Vector2(0.195, 0.48),
+    new THREE.Vector2(0.165, 0.48),
+    new THREE.Vector2(0.135, 0.34),
+    new THREE.Vector2(0.0, 0.26),
+  ];
+  const cupGeo = new THREE.LatheGeometry(cupPts, 18);
+  const cup = new THREE.Mesh(cupGeo, mats.goldBright);
+  cup.position.y = 0.1;
+  cup.castShadow = true;
+  trophyGroup.add(cup);
+
+  // Twin curved trophy handles
+  const handleGeo = new THREE.TorusGeometry(0.082, 0.017, 7, 14, Math.PI * 1.15);
+  for (const dir of [-1, 1] as const) {
+    const h = new THREE.Mesh(handleGeo, mats.goldBright);
+    h.position.set(dir * 0.17, 0.44, 0);
+    h.rotation.z = dir === 1 ? -Math.PI / 2 : Math.PI / 2;
+    trophyGroup.add(h);
+  }
+
+  // Radiant floating star gem crowning the chalice
+  const starGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), mats.lampGlow);
+  starGem.position.y = 0.72;
+  starGem.scale.set(0.85, 1.2, 0.85);
+  trophyGroup.add(starGem);
+
+  // Festive colorful pennant banner arch behind the trophy stage
+  const archR = 0.52;
+  const archY = 0.68;
+  const archTube = new THREE.Mesh(
+    new THREE.TorusGeometry(archR, 0.022, 8, 24, Math.PI),
     mats.goldBright
   );
-  arch.position.y = 1.04;
-  arch.castShadow = true;
-  archGroup.add(arch);
+  archTube.position.set(0, archY, -0.14);
+  stage.add(archTube);
 
-  const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), mats.sapphire);
-  crest.position.set(0, 1.54, 0);
-  crest.scale.set(0.9, 1.2, 0.9);
-  archGroup.add(crest);
-  spinners.push(crest);
+  const pennantGeo = new THREE.ConeGeometry(0.062, 0.12, 3);
+  const pennantMats = [mats.crimson, mats.sapphire, mats.goldBright, mats.teal, mats.blossomPink];
+  for (let k = 0; k < 7; k++) {
+    const a = 0.22 + (k / 6) * (Math.PI - 0.44);
+    const pen = new THREE.Mesh(pennantGeo, pennantMats[k % pennantMats.length]);
+    pen.position.set(Math.cos(a) * archR, archY + Math.sin(a) * archR - 0.06, -0.14);
+    pen.rotation.x = Math.PI;
+    stage.add(pen);
+  }
 
-  // Tiny charming vintage lamppost at (+0.58, +0.30)
-  const lamp = new THREE.Group();
-  lamp.position.set(0.58, 0, 0.34);
-  g.add(lamp);
-  const lPost = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.04, 0.86, 8), mats.iron);
-  lPost.position.y = 0.43;
-  lamp.add(lPost);
-  const lGlobe = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), mats.lampGlow);
-  lGlobe.position.y = 0.9;
-  lamp.add(lGlobe);
-  const lCap = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.08, 8), mats.iron);
-  lCap.position.y = 0.99;
-  lamp.add(lCap);
+  // Twin angled stadium floodlights projecting faint golden upward light cones!
+  const floodCones: THREE.MeshBasicMaterial[] = [];
+  const mastGeo = new THREE.CylinderGeometry(0.022, 0.032, 0.88, 8);
+  const coneGeo = new THREE.ConeGeometry(0.28, 1.25, 14, 1, true);
+  coneGeo.translate(0, 0.625, 0);
 
-  return g;
+  for (const sx of [-0.52, 0.52] as const) {
+    const mast = new THREE.Mesh(mastGeo, mats.iron);
+    mast.position.set(sx, 0.44, -0.14);
+    mast.castShadow = true;
+    stage.add(mast);
+
+    const lampHead = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.09), mats.lampGlow);
+    lampHead.position.set(sx, 0.9, -0.14);
+    lampHead.rotation.z = sx < 0 ? -0.35 : 0.35;
+    stage.add(lampHead);
+
+    const fMat = new THREE.MeshBasicMaterial({
+      map: beamTex,
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    floodCones.push(fMat);
+    const fCone = new THREE.Mesh(coneGeo, fMat);
+    fCone.position.set(sx, 0.92, -0.14);
+    fCone.rotation.z = sx < 0 ? -0.38 : 0.38;
+    fCone.renderOrder = 5;
+    stage.add(fCone);
+  }
+
+  return {
+    group: g,
+    anim: {
+      trophyGroup,
+      starGem,
+      floodCones,
+    },
+  };
 }
 
 // --- Main World Builder ---
@@ -935,16 +1400,76 @@ function buildGoToJailDiorama(
 interface InternalTileState {
   handle: TileMeshHandle;
   layout: TileLayout;
+  isOwnable: boolean;
+  defaultPriceText: string;
+  defaultBaseRentText: string;
+  shortName: string;
   colorBarMat?: THREE.MeshStandardMaterial;
   baseBarColor?: THREE.Color;
   ownerBar?: THREE.Mesh;
   ownerBarMat?: THREE.MeshStandardMaterial;
-  mortgageMesh?: THREE.Mesh;
+  ownerHex: string | null;
+  rentText: string | null;
+  festivalMult: number;
+  badgeSprite?: THREE.Sprite;
+  badgeMat?: THREE.SpriteMaterial;
+  badgeBaseY: number;
+  badgeKey: string;
   highlightMesh: THREE.Mesh;
   highlightMat: THREE.MeshBasicMaterial;
   highlightMode: TileHighlightMode;
+  selectMesh: THREE.Mesh;
+  isSelectHighlighted: boolean;
   dipOffset: number;
   dipVel: number;
+}
+
+function createSelectFrameTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Rich translucent colored interior tint + thick crisp high-contrast glowing neon rim
+    // (designed for NormalBlending so sky-blue / bright-gold pops unmistakably on bright ivory tiles!)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.fillRect(6, 6, 244, 244);
+
+    // Subtle dark outer edge stroke for razor-sharp contrast against bright ceramic tiles
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, 248, 248);
+
+    // Bold opaque glowing outer frame (tinted vividly by selectMat.color)
+    ctx.strokeStyle = 'rgba(255, 255, 255, 1.0)';
+    ctx.lineWidth = 26;
+    ctx.strokeRect(19, 19, 218, 218);
+
+    // Crisp bright corner brackets to visually invite tapping at portrait overview distance
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 10;
+    const arm = 48;
+    const m = 38;
+    for (const [cx, cy, dx, dy] of [
+      [m, m, 1, 1],
+      [256 - m, m, -1, 1],
+      [m, 256 - m, 1, -1],
+      [256 - m, 256 - m, -1, -1],
+    ] as const) {
+      ctx.beginPath();
+      ctx.moveTo(cx + dx * arm, cy);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx, cy + dy * arm);
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 interface DeckAnimState {
@@ -972,6 +1497,15 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
   const palmCrowns: THREE.Object3D[] = [];
   const spinners: THREE.Object3D[] = [];
   const clouds: CloudItem[] = [];
+  const ownedTextures: THREE.Texture[] = [];
+
+  const sharedGlowTex = createSoftGlowTexture('#ffffff');
+  const sharedBeamTex = createBeamGradientTexture();
+  let jailBeacons: JailBeaconRig | null = null;
+  let jailOccupied = false;
+  let airportAnim: AirportAnimRig | null = null;
+  let festivalAnim: FestivalAnimRig | null = null;
+  let priceDisplayMode: PriceDisplayMode = 'smart';
 
   // 1. Animated lush turquoise-teal tropical ocean
   const oceanGeo = new THREE.CircleGeometry(210, 64);
@@ -1321,19 +1855,28 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
     1,
     0.01
   );
+  const colorBarTopGeo = new THREE.PlaneGeometry(TILE_W - 0.06, COLOR_BAR_DEPTH - 0.04);
   const ownerBarGeo = new RoundedBoxGeometry(TILE_W - 0.04, 0.048, 0.16, 1, 0.014);
   const sideTopGeo = new THREE.PlaneGeometry(TILE_W - 0.025, TILE_D - 0.025);
   const cornerTopGeo = new THREE.PlaneGeometry(CORNER_SIZE - 0.025, CORNER_SIZE - 0.025);
   const sideHitGeo = new THREE.BoxGeometry(TILE_W + 0.02, 0.12, TILE_D + 0.02);
   const cornerHitGeo = new THREE.BoxGeometry(CORNER_SIZE + 0.04, 0.12, CORNER_SIZE + 0.04);
 
-  const mortgagedTex = createMortgagedTexture(Math.min(4, maxAnisotropy));
-  const mortgagedMat = new THREE.MeshBasicMaterial({
-    map: mortgagedTex,
+  // Shared pulsing vivid frame material for selectable tiles (airport_select / festival_select)
+  // Uses NormalBlending so sky-blue (#38bdf8) & bright gold (#ffd43b) stand out clearly on bright ivory tiles!
+  const selectFrameTex = createSelectFrameTexture();
+  ownedTextures.push(selectFrameTex);
+  const selectMat = new THREE.MeshBasicMaterial({
+    map: selectFrameTex,
+    color: 0x0ea5e9,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0,
+    blending: THREE.NormalBlending,
     depthWrite: false,
   });
+  const selectBaseColor = new THREE.Color(0x0ea5e9);
+  const selectPulseColor = new THREE.Color(0x7dd3fc);
+  let selectHighlightCount = 0;
 
   const tileStates: InternalTileState[] = [];
   const tileHandles: TileMeshHandle[] = [];
@@ -1343,6 +1886,8 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
     const layout = TILE_LAYOUTS[i];
     const isCorner = layout.side === 'corner';
     const isSideRotated = layout.side === 'top-left' || layout.side === 'bottom-right';
+    const isOwnable =
+      def.type === 'property' || def.type === 'railroad' || def.type === 'utility';
 
     const tg = new THREE.Group();
     tg.position.set(layout.x, 0, layout.z);
@@ -1376,7 +1921,7 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
     topPlane.receiveShadow = true;
     tg.add(topPlane);
 
-    // Vivid glossy extruded Hasbro color stripe on the inward edge (properties)
+    // Vivid glossy extruded Hasbro color bar + crisp bold street name banner atop the bar!
     let colorBarMat: THREE.MeshStandardMaterial | undefined;
     let baseBarColor: THREE.Color | undefined;
     if (def.type === 'property' && def.group) {
@@ -1396,19 +1941,46 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
       bar.castShadow = true;
       bar.receiveShadow = true;
       tg.add(bar);
+
+      // Crisp high-contrast street name banner printed flush atop the raised 3D color bar
+      const barTopTex = createPropertyBarTexture(def, maxAnisotropy);
+      const barTopMat = new THREE.MeshStandardMaterial({
+        map: barTopTex,
+        roughness: 0.28,
+        metalness: 0.04,
+      });
+      const barTop = new THREE.Mesh(colorBarTopGeo, barTopMat);
+      barTop.rotation.order = 'YXZ';
+      barTop.rotation.set(-Math.PI / 2, layout.labelYaw, 0);
+      barTop.position.set(layout.inward.x * off, COLOR_BAR_HEIGHT + 0.003, layout.inward.z * off);
+      barTop.receiveShadow = true;
+      tg.add(barTop);
     }
 
-    // Crisp ownership ribbon bar along the outer edge + subtle mortgaged overlay (ownable tiles)
+    // Crisp ownership ribbon bar + floating 3D illuminated price/rent hologram badge (ownable tiles)
     let ownerBar: THREE.Mesh | undefined;
     let ownerBarMat: THREE.MeshStandardMaterial | undefined;
-    let mortgageMesh: THREE.Mesh | undefined;
-    if (def.type === 'property' || def.type === 'railroad' || def.type === 'utility') {
+    let badgeSprite: THREE.Sprite | undefined;
+    let badgeMat: THREE.SpriteMaterial | undefined;
+    const defaultPriceText =
+      typeof def.price === 'number' ? `$${def.price.toLocaleString('en-US')}` : '';
+    const defaultBaseRentText =
+      def.type === 'property' && def.rents
+        ? `$${def.rents[0]}`
+        : def.type === 'railroad'
+          ? '$25'
+          : def.type === 'utility'
+            ? '4×🎲'
+            : defaultPriceText;
+    const badgeBaseY = 0.8 + (i % 2) * 0.14;
+
+    if (isOwnable) {
       ownerBarMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         roughness: 0.22,
         metalness: 0.22,
         emissive: 0x000000,
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.36,
       });
       ownerBar = new THREE.Mesh(ownerBarGeo, ownerBarMat);
       const outOff = TILE_D / 2 - 0.085;
@@ -1420,13 +1992,17 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
       ownerBar.visible = false;
       tg.add(ownerBar);
 
-      mortgageMesh = new THREE.Mesh(sideTopGeo, mortgagedMat);
-      mortgageMesh.rotation.order = 'YXZ';
-      mortgageMesh.rotation.set(-Math.PI / 2, layout.labelYaw, 0);
-      mortgageMesh.position.y = 0.032;
-      mortgageMesh.visible = false;
-      mortgageMesh.renderOrder = 2;
-      tg.add(mortgageMesh);
+      badgeMat = new THREE.SpriteMaterial({
+        transparent: true,
+        opacity: 0.96,
+        depthWrite: false,
+      });
+      badgeSprite = new THREE.Sprite(badgeMat);
+      badgeSprite.position.set(-layout.inward.x * 0.12, badgeBaseY, -layout.inward.z * 0.12);
+      badgeSprite.scale.set(0.96, 0.53, 1);
+      badgeSprite.visible = false;
+      badgeSprite.renderOrder = 5;
+      tg.add(badgeSprite);
     }
 
     // Luminous tile highlight plate (active / selected / target)
@@ -1445,15 +2021,31 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
     highlightMesh.renderOrder = 2;
     tg.add(highlightMesh);
 
-    // Attach 4 bespoke corner dioramas
+    // Interactive selectable tile highlight frame (airport_select / festival_select)
+    // Sits cleanly at y=0.056 above color bar & owner bar so every selectable tile pops at overview zoom
+    const selectMesh = new THREE.Mesh(isCorner ? cornerTopGeo : sideTopGeo, selectMat);
+    selectMesh.rotation.order = 'YXZ';
+    selectMesh.rotation.set(-Math.PI / 2, isCorner ? 0 : layout.labelYaw, 0);
+    selectMesh.position.y = 0.056;
+    selectMesh.visible = false;
+    selectMesh.renderOrder = 4;
+    tg.add(selectMesh);
+
+    // Attach 4 bespoke corner dioramas (GO, Prison, Airport, Festival Arena)
     if (i === 0) {
       tg.add(buildGoDiorama(mats, spinners));
     } else if (i === 10) {
-      tg.add(buildJailDiorama(mats, palmCrowns));
+      const jailBuilt = buildJailDiorama(mats, sharedGlowTex, sharedBeamTex);
+      tg.add(jailBuilt.group);
+      jailBeacons = jailBuilt.beacons;
     } else if (i === 20) {
-      tg.add(buildFreeParkingDiorama(mats));
+      const airBuilt = buildAirportDiorama(mats, spinners);
+      tg.add(airBuilt.group);
+      airportAnim = airBuilt.anim;
     } else if (i === 30) {
-      tg.add(buildGoToJailDiorama(mats, spinners));
+      const festBuilt = buildFestivalDiorama(mats, spinners, sharedBeamTex);
+      tg.add(festBuilt.group);
+      festivalAnim = festBuilt.anim;
     }
 
     // Invisible raycastable hit mesh for crisp tile tapping
@@ -1470,14 +2062,26 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
     tileStates.push({
       handle,
       layout,
+      isOwnable,
+      defaultPriceText,
+      defaultBaseRentText,
+      shortName: def.shortName,
       colorBarMat,
       baseBarColor,
       ownerBar,
       ownerBarMat,
-      mortgageMesh,
+      ownerHex: null,
+      rentText: null,
+      festivalMult: 1,
+      badgeSprite,
+      badgeMat,
+      badgeBaseY,
+      badgeKey: '',
       highlightMesh,
       highlightMat,
       highlightMode: 'none',
+      selectMesh,
+      isSelectHighlighted: false,
       dipOffset: 0,
       dipVel: 0,
     });
@@ -1559,41 +2163,102 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
   motes.renderOrder = 3;
   group.add(motes);
 
+  // --- Floating Illuminated Price/Rent Badge Sync ---
+
+  function refreshTileBadge(st: InternalTileState): void {
+    if (!st.isOwnable || !st.badgeSprite || !st.badgeMat) return;
+
+    const isOwned = Boolean(st.ownerHex);
+    const isHighlighted = st.highlightMode !== 'none';
+    const hasFestival = st.festivalMult > 1;
+    const shouldShow =
+      priceDisplayMode === 'all' || isOwned || isHighlighted || hasFestival;
+
+    st.badgeSprite.visible = shouldShow;
+    if (!shouldShow) return;
+
+    const priceStr = isOwned
+      ? st.rentText || st.defaultBaseRentText
+      : st.defaultPriceText;
+    const labelStr = hasFestival
+      ? undefined
+      : isHighlighted
+        ? st.shortName
+        : isOwned
+          ? 'THUÊ'
+          : undefined;
+    const accentHex = hasFestival
+      ? '#FFD43B'
+      : isOwned
+        ? st.ownerHex!
+        : isHighlighted
+          ? '#74F2FF'
+          : '#FFD43B';
+
+    const key = `${priceStr}|${labelStr ?? ''}|${accentHex}|${isOwned ? 1 : 0}|${st.festivalMult}`;
+    if (st.badgeKey !== key) {
+      st.badgeKey = key;
+      st.badgeMat.map = createPriceBadgeTexture({
+        price: priceStr,
+        label: labelStr,
+        accentHex,
+        isOwned,
+        festivalMult: hasFestival ? st.festivalMult : undefined,
+        maxAnisotropy: Math.min(4, maxAnisotropy),
+      });
+      st.badgeMat.needsUpdate = true;
+    }
+
+    // Clean non-overlapping scaling: slightly larger on active/selected/festival, crisp compact in 'all' mode
+    const scaleW = hasFestival || isHighlighted ? 1.24 : isOwned ? 1.05 : 0.94;
+    const scaleH = scaleW * 0.55;
+    st.badgeSprite.scale.set(scaleW, scaleH, 1);
+    st.badgeBaseY = isOwned
+      ? 1.12 + (st.handle.index % 2) * 0.08
+      : priceDisplayMode === 'all'
+        ? 0.76 + (st.handle.index % 2) * 0.16
+        : 0.96;
+  }
+
   // --- Public Control Methods ---
 
   function setTileOwner(
     index: number,
     ringHex: string | null,
-    mortgaged: boolean
+    rentOrMortgaged?: string | boolean,
+    festivalMult = 1
   ): void {
     const st = tileStates[normalizeTileIndex(index)];
     if (!st) return;
+
+    st.ownerHex = ringHex || null;
+    st.rentText =
+      typeof rentOrMortgaged === 'string' && rentOrMortgaged.trim().length > 0
+        ? rentOrMortgaged.trim()
+        : null;
+    st.festivalMult =
+      typeof festivalMult === 'number' && festivalMult > 1
+        ? Math.trunc(festivalMult)
+        : 1;
 
     if (st.ownerBar && st.ownerBarMat) {
       if (ringHex) {
         const col = new THREE.Color(ringHex);
         st.ownerBarMat.color.copy(col);
         st.ownerBarMat.emissive.copy(col);
-        st.ownerBarMat.emissiveIntensity = mortgaged ? 0.08 : 0.36;
+        st.ownerBarMat.emissiveIntensity = 0.38;
         st.ownerBar.visible = true;
       } else {
         st.ownerBar.visible = false;
       }
     }
 
-    if (st.mortgageMesh) {
-      st.mortgageMesh.visible = Boolean(mortgaged && ringHex);
+    if (st.colorBarMat && st.baseBarColor) {
+      st.colorBarMat.color.copy(st.baseBarColor);
+      st.colorBarMat.emissive.copy(st.baseBarColor).multiplyScalar(0.1);
     }
 
-    if (st.colorBarMat && st.baseBarColor) {
-      if (mortgaged) {
-        st.colorBarMat.color.copy(st.baseBarColor).multiplyScalar(0.5);
-        st.colorBarMat.emissive.setHex(0x000000);
-      } else {
-        st.colorBarMat.color.copy(st.baseBarColor);
-        st.colorBarMat.emissive.copy(st.baseBarColor).multiplyScalar(0.1);
-      }
-    }
+    refreshTileBadge(st);
   }
 
   function setTileHighlight(index: number, mode: TileHighlightMode): void {
@@ -1603,16 +2268,53 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
     if (mode === 'none') {
       st.highlightMesh.visible = false;
       st.highlightMat.opacity = 0;
-      return;
-    }
-    st.highlightMesh.visible = true;
-    if (mode === 'active') {
-      st.highlightMat.color.setHex(0xffe066);
-    } else if (mode === 'selected') {
-      st.highlightMat.color.setHex(0x74f2ff);
     } else {
-      st.highlightMat.color.setHex(0xffb703);
+      st.highlightMesh.visible = true;
+      if (mode === 'active') {
+        st.highlightMat.color.setHex(0xffe066);
+      } else if (mode === 'selected') {
+        st.highlightMat.color.setHex(0x74f2ff);
+      } else {
+        st.highlightMat.color.setHex(0xffb703);
+      }
     }
+    refreshTileBadge(st);
+  }
+
+  function setTileSelectHighlight(indices: number[], colorHex = '#38bdf8'): void {
+    const activeSet = new Set<number>();
+    for (let k = 0; k < indices.length; k++) {
+      activeSet.add(normalizeTileIndex(indices[k]));
+    }
+    selectHighlightCount = activeSet.size;
+    if (selectHighlightCount > 0) {
+      selectBaseColor.set(colorHex);
+      selectPulseColor.copy(selectBaseColor).lerp(new THREE.Color(0xffffff), 0.35);
+      selectMat.color.copy(selectBaseColor);
+    }
+    for (let i = 0; i < tileStates.length; i++) {
+      const st = tileStates[i];
+      const on = activeSet.has(i);
+      st.isSelectHighlighted = on;
+      st.selectMesh.visible = on;
+    }
+  }
+
+  function setPriceDisplayMode(mode: PriceDisplayMode): void {
+    const next: PriceDisplayMode = mode === 'all' ? 'all' : 'smart';
+    if (next === priceDisplayMode) return;
+    priceDisplayMode = next;
+    for (let i = 0; i < tileStates.length; i++) {
+      refreshTileBadge(tileStates[i]);
+    }
+  }
+
+  function getPriceDisplayMode(): PriceDisplayMode {
+    return priceDisplayMode;
+  }
+
+  function setJailOccupied(occupied: boolean): void {
+    jailOccupied = Boolean(occupied);
   }
 
   function triggerTileDip(index: number, strength = 1): void {
@@ -1651,14 +2353,69 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
       crown.rotation.x = Math.cos(t * 1.05 + ph * 1.3) * 0.05;
     }
 
-    // Corner diorama gems & portal ring
+    // Corner diorama gems, radar dish & festival floor ring
     for (let i = 0; i < spinners.length; i++) {
       const sp = spinners[i];
       if (sp.userData.spinZ) {
         sp.rotation.z = -t * 1.25;
       } else {
-        sp.rotation.y = t * 1.85;
+        sp.rotation.y = t * 1.65;
       }
+    }
+
+    // Tile 10 Prison: alternating RED & BLUE police patrol beacon lights (faster & brighter when occupied!)
+    if (jailBeacons) {
+      const freq = jailOccupied ? 7.8 : 2.6;
+      const phase = Math.sin(t * freq);
+      const redAmt = Math.max(0, phase);
+      const blueAmt = Math.max(0, -phase);
+      const baseInt = jailOccupied ? 0.5 : 0.2;
+      const peakInt = jailOccupied ? 3.2 : 1.35;
+
+      jailBeacons.redMat.emissiveIntensity = baseInt + redAmt * peakInt;
+      jailBeacons.blueMat.emissiveIntensity = baseInt + blueAmt * peakInt;
+
+      const rHaloMat = jailBeacons.redHalo.material as THREE.SpriteMaterial;
+      const bHaloMat = jailBeacons.blueHalo.material as THREE.SpriteMaterial;
+      rHaloMat.opacity = (jailOccupied ? 0.25 : 0.12) + redAmt * (jailOccupied ? 0.72 : 0.38);
+      bHaloMat.opacity = (jailOccupied ? 0.25 : 0.12) + blueAmt * (jailOccupied ? 0.72 : 0.38);
+      const hScale = jailOccupied ? 0.72 : 0.48;
+      jailBeacons.redHalo.scale.setScalar(hScale * (0.75 + redAmt * 0.45));
+      jailBeacons.blueHalo.scale.setScalar(hScale * (0.75 + blueAmt * 0.45));
+
+      const rConeMat = jailBeacons.redCone.material as THREE.MeshBasicMaterial;
+      const bConeMat = jailBeacons.blueCone.material as THREE.MeshBasicMaterial;
+      rConeMat.opacity = redAmt * (jailOccupied ? 0.42 : 0.16);
+      bConeMat.opacity = blueAmt * (jailOccupied ? 0.42 : 0.16);
+      jailBeacons.redCone.rotation.y = t * (jailOccupied ? 4.8 : 1.6);
+      jailBeacons.blueCone.rotation.y = -t * (jailOccupied ? 4.8 : 1.6);
+    }
+
+    // Tile 20 Airport: sequential runway landing LEDs, subtle jet idle bob & warning strobe
+    if (airportAnim) {
+      for (let k = 0; k < airportAnim.ledMats.length; k++) {
+        const wave = 0.5 + 0.5 * Math.sin(t * 4.5 - k * 1.05);
+        airportAnim.ledMats[k].emissiveIntensity = 0.35 + wave * 1.65;
+      }
+      airportAnim.jetGroup.position.y = 0.18 + Math.sin(t * 2.8) * 0.015;
+      airportAnim.warningMat.emissiveIntensity = Math.sin(t * 5.2) > 0.2 ? 2.2 : 0.25;
+    }
+
+    // Tile 30 Festival Arena: spinning/bobbing golden Trophy Cup & shimmering stadium floodlights
+    if (festivalAnim) {
+      festivalAnim.trophyGroup.rotation.y = t * 1.15;
+      festivalAnim.trophyGroup.position.y = 0.32 + Math.sin(t * 2.4) * 0.045;
+      festivalAnim.starGem.rotation.y = -t * 2.6;
+      for (let k = 0; k < festivalAnim.floodCones.length; k++) {
+        festivalAnim.floodCones[k].opacity = 0.16 + Math.sin(t * 2.2 + k * 1.4) * 0.07;
+      }
+    }
+
+    // Bold pulsing selectable tiles frame overlay (airport_select sky-blue / festival_select gold)
+    if (selectHighlightCount > 0) {
+      const pulse = 0.5 + 0.5 * Math.sin(t * 5.2);
+      selectMat.opacity = 0.68 + pulse * 0.28;
+      selectMat.color.copy(selectBaseColor).lerp(selectPulseColor, pulse * 0.6);
     }
 
     // Subtle pulsing arena ring & card deck halos
@@ -1667,7 +2424,7 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
     updateDeck(communityDeck, safeDt, t, 0);
     updateDeck(chanceDeck, safeDt, t, Math.PI);
 
-    // Tile spring dips & highlight pulses
+    // Tile spring dips, highlight pulses & floating price badge bobbing
     const stiffness = 190;
     const damping = 18;
     for (let i = 0; i < tileStates.length; i++) {
@@ -1693,6 +2450,10 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
           st.highlightMat.opacity = 0.18 + wave * 0.14;
         }
       }
+
+      if (st.badgeSprite && st.badgeSprite.visible) {
+        st.badgeSprite.position.y = st.badgeBaseY + Math.sin(t * 2.4 + i * 0.55) * 0.045;
+      }
     }
 
     // Lazy distant cloud drift
@@ -1715,6 +2476,10 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
 
   function dispose(): void {
     disposeObject3D(group);
+    for (let i = 0; i < ownedTextures.length; i++) {
+      ownedTextures[i].dispose();
+    }
+    ownedTextures.length = 0;
   }
 
   return {
@@ -1727,6 +2492,10 @@ export function createWorldEnvironment(maxAnisotropy = 4): WorldEnvironment {
     update,
     setTileOwner,
     setTileHighlight,
+    setTileSelectHighlight,
+    setPriceDisplayMode,
+    getPriceDisplayMode,
+    setJailOccupied,
     triggerTileDip,
     pulseDeck,
     dispose,

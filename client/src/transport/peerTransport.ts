@@ -332,9 +332,17 @@ export function createPeerTransport(handlers: TransportHandlers): GameTransport 
         case 'updateProfile':
           result = controller.updateProfile(pid, msg.profile);
           break;
-        case 'action':
-          result = controller.dispatchAction(pid, msg.action);
+        case 'action': {
+          const guestGamePlayer = controller
+            .getState()
+            .game?.players.find((p) => p.id === pid);
+          if (guestGamePlayer?.isBot) {
+            result = { ok: false, error: 'Không thể gửi hành động thay cho Bot.' };
+          } else {
+            result = controller.dispatchAction(pid, msg.action);
+          }
           break;
+        }
         case 'chat':
           result = controller.sendChat(pid, msg.text);
           break;
@@ -724,7 +732,20 @@ export function createPeerTransport(handlers: TransportHandlers): GameTransport 
 
     sendAction(action: GameAction, actingPlayerId?: string) {
       if (role === 'host') {
-        runHost((ctrl, pid) => ctrl.dispatchAction(actingPlayerId || pid, action));
+        runHost((ctrl, pid) => {
+          const st = ctrl.getState();
+          let actorId = pid;
+          if (actingPlayerId && actingPlayerId !== pid) {
+            const targetLobby = st.lobbyPlayers.find((p) => p.id === actingPlayerId);
+            const targetGame = st.game?.players.find((p) => p.id === actingPlayerId);
+            const targetIsBot = Boolean(targetLobby?.isBot || targetGame?.isBot);
+            const targetIsRemote = playerToConn.has(actingPlayerId);
+            if (st.passAndPlay && !targetIsBot && !targetIsRemote) {
+              actorId = actingPlayerId;
+            }
+          }
+          return ctrl.dispatchAction(actorId, action);
+        });
       } else if (role === 'guest') {
         sendSafe(hostConn, { type: 'action', action });
       }
