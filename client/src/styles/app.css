@@ -2849,6 +2849,658 @@
   box-shadow: 0 3px 0 #8E4E04, 0 0 18px rgba(255, 214, 74, 0.65);
 }
 
+/* ==================== MAP & SCREEN MODE SELECTORS ==================== */
+.mp-top-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mp-orient-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--glass-teal);
+  border: 1.8px solid #F0BA38;
+  box-shadow:
+    0 2.5px 0 rgba(5, 28, 38, 0.56),
+    inset 0 1.5px 0 rgba(255, 250, 218, 0.35);
+  color: #FFFDF4;
+  font-family: var(--mp-font-display);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 90ms ease, filter 120ms ease, background 140ms ease;
+}
+.mp-orient-pill:hover { filter: brightness(1.08); }
+.mp-orient-pill:active { transform: translateY(1.5px); }
+.mp-orient-pill.is-landscape {
+  background: linear-gradient(180deg, #FFE888 0%, #F5B41E 100%);
+  border-color: #6B3604;
+  color: #2E1404;
+  box-shadow: 0 2.5px 0 #8F4F04, 0 0 12px rgba(255, 214, 74, 0.55);
+}
+
+.mp-home-col,
+.mp-lobby-grid,
+.mp-lobby-col {
+  display: contents;
+}
+
+.mp-mode-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px;
+  border-radius: 20px;
+  background: rgba(6, 40, 54, 0.54);
+  border: 2px solid rgba(242, 188, 56, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(3, 22, 32, 0.28);
+}
+
+.mp-lobby-map-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 20px;
+  background: rgba(6, 40, 54, 0.58);
+  border: 2px solid rgba(242, 188, 56, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 5px 16px rgba(3, 22, 32, 0.26);
+}
+.mp-lobby-map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mp-lobby-map-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mp-font-display);
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #FFFDF4;
+}
+.mp-lobby-map-note {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #FFE494;
+}
+
+.mp-map-pills {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.mp-map-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  background: rgba(8, 30, 44, 0.62);
+  color: #E6F8FC;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: transform 90ms ease, border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+.mp-map-pill:active:not(:disabled) { transform: scale(0.97); }
+.mp-map-pill:disabled { cursor: default; opacity: 0.85; }
+.mp-map-pill__icon {
+  font-size: 20px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.mp-map-pill__meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mp-map-pill__title {
+  font-family: var(--mp-font-display);
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1.12;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mp-map-pill__sub {
+  font-size: 10px;
+  font-weight: 800;
+  opacity: 0.82;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-map-pill--tropical.is-active {
+  background: linear-gradient(135deg, #1AB8CC 0%, #0D7A91 100%);
+  border-color: #FFE066;
+  color: #FFFFFF;
+  box-shadow:
+    0 0 0 1.5px #6B3604,
+    0 3px 0 #074454,
+    0 0 14px rgba(74, 213, 227, 0.55);
+}
+
+.mp-map-pill--cyber {
+  background: linear-gradient(135deg, rgba(24, 14, 58, 0.82) 0%, rgba(10, 12, 34, 0.9) 100%);
+  border-color: rgba(0, 229, 255, 0.35);
+}
+.mp-map-pill--cyber.is-active {
+  background: linear-gradient(135deg, #2D105A 0%, #101A44 58%, #092646 100%);
+  border-color: #00F0FF;
+  color: #FFFFFF;
+  box-shadow:
+    0 0 0 1.5px #FF2A85,
+    0 3px 0 #180834,
+    0 0 16px rgba(0, 240, 255, 0.58);
+}
+.mp-map-pill--cyber.is-active .mp-map-pill__sub {
+  color: #7DF9FF;
+  opacity: 1;
+}
+
+.mp-screen-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px 5px 10px;
+  border-radius: 13px;
+  border: 1.6px solid rgba(255, 224, 130, 0.45);
+  background: rgba(6, 26, 38, 0.55);
+  color: #FFFDF4;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.mp-screen-mode-bar__left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.mp-screen-mode-bar__seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.mp-screen-mode-bar__seg > span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--mp-font-display);
+  font-size: 11px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.78);
+  transition: background 140ms ease, color 140ms ease;
+}
+.mp-screen-mode-bar__seg > span.is-on {
+  background: linear-gradient(180deg, #FFE888 0%, #F5B41E 100%);
+  color: #2E1404;
+  box-shadow: 0 1.5px 0 #7D4404;
+}
+
+/* ==================== CYBERPUNK UI THEME OVERRIDES ==================== */
+.phone-shell[data-map="cyberpunk"] .mp-home {
+  background:
+    radial-gradient(ellipse 84% 44% at 50% 14%, rgba(0, 240, 255, 0.24) 0%, rgba(255, 42, 133, 0.14) 44%, transparent 74%),
+    linear-gradient(180deg, #1B0D42 0%, #100A2B 42%, #08091E 76%, #050512 100%);
+}
+.phone-shell[data-map="cyberpunk"] .mp-home-cloud {
+  display: none;
+}
+.phone-shell[data-map="cyberpunk"] .mp-home-sunbeams {
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(0, 240, 255, 0.14) 0deg 10deg,
+    transparent 10deg 22deg,
+    rgba(255, 42, 133, 0.1) 22deg 30deg,
+    transparent 30deg 45deg
+  );
+}
+.phone-shell[data-map="cyberpunk"] .mp-home-wave {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(0, 240, 255, 0.16) 0 1px,
+      transparent 1px 28px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 42, 133, 0.14) 0 1px,
+      transparent 1px 24px
+    ),
+    linear-gradient(180deg, rgba(16, 12, 46, 0.65) 0%, rgba(6, 7, 22, 0.94) 100%);
+  border-top: 2px solid rgba(0, 240, 255, 0.55);
+}
+.phone-shell[data-map="cyberpunk"] .mp-hero-emblem {
+  background: linear-gradient(135deg, #00F0FF 0%, #FF2A85 52%, #FFE066 100%);
+  border-color: #090C24;
+  box-shadow:
+    0 6px 0 #15072E,
+    0 0 28px rgba(0, 240, 255, 0.55),
+    0 0 18px rgba(255, 42, 133, 0.45);
+}
+.phone-shell[data-map="cyberpunk"] .mp-hero-badge {
+  background: linear-gradient(180deg, #2C1259 0%, #140933 60%, #090720 100%);
+  border-color: #00F0FF;
+}
+.phone-shell[data-map="cyberpunk"] .mp-hero-title {
+  color: #FFFFFF;
+  text-shadow:
+    0 0 12px rgba(0, 240, 255, 0.9),
+    0 3px 0 #FF2A85,
+    0 5px 10px rgba(4, 5, 18, 0.8);
+}
+.phone-shell[data-map="cyberpunk"] .mp-hero-sub,
+.phone-shell[data-map="cyberpunk"] .mp-showcase__name,
+.phone-shell[data-map="cyberpunk"] .mp-conn-pill,
+.phone-shell[data-map="cyberpunk"] .mp-orient-pill,
+.phone-shell[data-map="cyberpunk"] .mp-hud-room-pill,
+.phone-shell[data-map="cyberpunk"] .mp-hud-supply,
+.phone-shell[data-map="cyberpunk"] .mp-hud-auto-btn,
+.phone-shell[data-map="cyberpunk"] .mp-mode-tag {
+  background: linear-gradient(180deg, rgba(16, 20, 48, 0.92) 0%, rgba(8, 10, 26, 0.96) 100%);
+  border-color: #00E5FF;
+  color: #ECFEFF;
+  box-shadow:
+    0 2.5px 0 rgba(5, 8, 22, 0.8),
+    0 0 12px rgba(0, 229, 255, 0.34);
+}
+.phone-shell[data-map="cyberpunk"] .mp-orient-pill.is-landscape,
+.phone-shell[data-map="cyberpunk"] .mp-hud-auto-btn.is-active {
+  background: linear-gradient(180deg, #00F0FF 0%, #0284C7 100%);
+  border-color: #FFFFFF;
+  color: #041024;
+  box-shadow: 0 2.5px 0 #07385C, 0 0 14px rgba(0, 240, 255, 0.72);
+}
+.phone-shell[data-map="cyberpunk"] .mp-showcase__halo {
+  background: radial-gradient(
+    circle,
+    rgba(0, 240, 255, 0.56) 0%,
+    rgba(255, 42, 133, 0.24) 48%,
+    transparent 72%
+  );
+  border-color: rgba(0, 240, 255, 0.6);
+  box-shadow: 0 0 34px rgba(0, 240, 255, 0.45);
+}
+.phone-shell[data-map="cyberpunk"] .mp-showcase__pedestal {
+  background: radial-gradient(ellipse at 50% 40%, rgba(0, 240, 255, 0.78) 0%, rgba(255, 42, 133, 0.42) 58%, transparent 100%);
+}
+.phone-shell[data-map="cyberpunk"] .mp-mode-selector,
+.phone-shell[data-map="cyberpunk"] .mp-lobby-map-card {
+  background: rgba(11, 13, 34, 0.78);
+  border-color: rgba(0, 229, 255, 0.65);
+  box-shadow: 0 0 20px rgba(0, 229, 255, 0.16);
+}
+.phone-shell[data-map="cyberpunk"] .mp-lobby-wrap {
+  background:
+    radial-gradient(ellipse 85% 40% at 50% 0%, rgba(0, 240, 255, 0.2) 0%, transparent 62%),
+    linear-gradient(180deg, #190D3D 0%, #0D0B28 50%, #060616 100%);
+}
+.phone-shell[data-map="cyberpunk"] .mp-lobby-foot,
+.phone-shell[data-map="cyberpunk"] .mp-bottom-nav {
+  background: linear-gradient(180deg, rgba(14, 18, 44, 0.95) 0%, rgba(7, 9, 24, 0.98) 100%);
+  border-color: #00E5FF;
+  box-shadow: 0 -4px 20px rgba(0, 229, 255, 0.22);
+}
+.phone-shell[data-map="cyberpunk"] .mp-nav-btn.is-active {
+  background: linear-gradient(180deg, #00F0FF 0%, #0284C7 100%);
+  color: #041024;
+  border-color: #B8FBFF;
+  box-shadow: 0 2px 0 #073B66, 0 0 14px rgba(0, 240, 255, 0.62);
+}
+.phone-shell[data-map="cyberpunk"] .mp-game,
+.phone-shell[data-map="cyberpunk"] .mp-game-shell {
+  background: radial-gradient(circle at 50% 42%, #180E3C 0%, #0D0924 58%, #060614 100%);
+}
+.phone-shell[data-map="cyberpunk"] .mp-pcard {
+  background: linear-gradient(155deg, rgba(16, 21, 52, 0.92) 0%, rgba(8, 10, 28, 0.96) 100%);
+  box-shadow:
+    0 3px 0 rgba(3, 5, 16, 0.72),
+    0 0 12px rgba(0, 229, 255, 0.22),
+    inset 0 1.5px 0 rgba(0, 240, 255, 0.28);
+}
+.phone-shell[data-map="cyberpunk"] .mp-pcard--turn {
+  background: linear-gradient(145deg, #2D105A 0%, #7C155A 52%, #FF2A85 100%);
+  border-color: #00F0FF;
+  box-shadow:
+    0 0 0 2px #090C24,
+    0 0 18px rgba(0, 240, 255, 0.72),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.45);
+}
+.phone-shell[data-map="cyberpunk"] .mp-pcard--turn .mp-pcard__name,
+.phone-shell[data-map="cyberpunk"] .mp-pcard--turn .mp-pcard__cash {
+  color: #FFFFFF;
+  text-shadow: 0 1.5px 2px rgba(8, 5, 22, 0.75);
+}
+.phone-shell[data-map="cyberpunk"] .mp-pcard--turn .mp-pcard__nw {
+  color: #B8FBFF;
+}
+.phone-shell[data-map="cyberpunk"] .mp-sheet-head,
+.phone-shell[data-map="cyberpunk"] .mp-modal-head {
+  background: linear-gradient(180deg, #1B1245 0%, #0D1233 100%);
+  border-bottom-color: #00E5FF;
+}
+.phone-shell[data-map="cyberpunk"] .mp-sheet,
+.phone-shell[data-map="cyberpunk"] .mp-modal {
+  border-color: #00E5FF;
+}
+
+/* ==================== LANDSCAPE (HORIZONTAL) SCREEN MODE ==================== */
+
+/* 1. HomeScreen 2-Column Landscape */
+.phone-shell[data-layout="landscape"] .mp-home {
+  padding: 6px 14px 7px;
+  gap: 4px;
+}
+.phone-shell[data-layout="landscape"] .mp-home-main {
+  display: grid;
+  grid-template-columns: minmax(216px, 0.88fr) minmax(320px, 1.18fr);
+  align-items: center;
+  gap: 14px;
+  min-height: 0;
+  overflow: hidden;
+}
+.phone-shell[data-layout="landscape"] .mp-invite-banner {
+  grid-column: 1 / -1;
+  padding: 6px 12px;
+}
+.phone-shell[data-layout="landscape"] .mp-home-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.phone-shell[data-layout="landscape"] .mp-home-col--left {
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.phone-shell[data-layout="landscape"] .mp-hero-emblem {
+  padding: 3px;
+  border-radius: 20px;
+}
+.phone-shell[data-layout="landscape"] .mp-hero-badge {
+  padding: 3px 18px 4px;
+  border-radius: 16px;
+}
+.phone-shell[data-layout="landscape"] .mp-hero-title {
+  font-size: 25px;
+}
+.phone-shell[data-layout="landscape"] .mp-hero-sub {
+  font-size: 9.5px;
+  padding: 2px 10px;
+}
+.phone-shell[data-layout="landscape"] .mp-showcase {
+  padding: 0;
+}
+.phone-shell[data-layout="landscape"] .mp-showcase__stage {
+  width: 152px;
+  height: 126px;
+  transform: none;
+}
+.phone-shell[data-layout="landscape"] .mp-showcase__halo {
+  width: 128px;
+  height: 128px;
+}
+.phone-shell[data-layout="landscape"] .mp-showcase__pedestal {
+  width: 116px;
+  height: 22px;
+}
+.phone-shell[data-layout="landscape"] .mp-showcase__name {
+  margin: 0 0 5px;
+  font-size: 14.5px;
+  padding: 1px 14px;
+}
+.phone-shell[data-layout="landscape"] .mp-showcase__btn {
+  min-height: 31px;
+  padding: 4px 13px;
+  font-size: 12px;
+}
+.phone-shell[data-layout="landscape"] .mp-mode-selector {
+  padding: 7px 8px;
+  gap: 6px;
+  border-radius: 16px;
+}
+.phone-shell[data-layout="landscape"] .mp-map-pill {
+  padding: 5px 8px;
+  border-radius: 11px;
+}
+.phone-shell[data-layout="landscape"] .mp-map-pill__icon {
+  font-size: 17px;
+}
+.phone-shell[data-layout="landscape"] .mp-map-pill__title {
+  font-size: 11.5px;
+}
+.phone-shell[data-layout="landscape"] .mp-map-pill__sub {
+  font-size: 9.2px;
+}
+.phone-shell[data-layout="landscape"] .mp-screen-mode-bar {
+  padding: 4px 6px 4px 9px;
+  font-size: 11px;
+}
+.phone-shell[data-layout="landscape"] .mp-action-card {
+  padding: 9px 10px;
+  gap: 7px;
+  border-radius: 18px;
+}
+.phone-shell[data-layout="landscape"] .mp-btn-lg {
+  min-height: 38px;
+  padding: 7px 12px;
+  font-size: 14px;
+}
+.phone-shell[data-layout="landscape"] .mp-code-input {
+  padding: 7px 10px;
+  font-size: 14px;
+}
+.phone-shell[data-layout="landscape"] .mp-join-btn {
+  padding: 7px 16px;
+  font-size: 13.5px;
+  min-height: 36px;
+}
+.phone-shell[data-layout="landscape"] .mp-offline-btn {
+  min-height: 36px;
+  padding: 7px 8px;
+  font-size: 13px;
+}
+.phone-shell[data-layout="landscape"] .mp-home-footer {
+  font-size: 10px;
+  padding-top: 0;
+}
+
+/* 2. LobbyScreen 2-Column Landscape */
+.phone-shell[data-layout="landscape"] .mp-lobby-body {
+  padding: 8px 14px 10px;
+  gap: 8px;
+}
+.phone-shell[data-layout="landscape"] .mp-lobby-title {
+  font-size: 18px;
+}
+.phone-shell[data-layout="landscape"] .mp-lobby-grid {
+  display: grid;
+  grid-template-columns: minmax(250px, 0.94fr) minmax(300px, 1.14fr);
+  gap: 12px;
+  align-items: start;
+}
+.phone-shell[data-layout="landscape"] .mp-lobby-col {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+.phone-shell[data-layout="landscape"] .mp-room-card {
+  padding: 10px 11px;
+  gap: 7px;
+  border-radius: 18px;
+}
+.phone-shell[data-layout="landscape"] .mp-room-code-val {
+  font-size: 24px;
+}
+.phone-shell[data-layout="landscape"] .mp-lobby-foot {
+  padding: 7px 14px;
+}
+.phone-shell[data-layout="landscape"] .mp-lobby-foot__start,
+.phone-shell[data-layout="landscape"] .mp-lobby-foot__leave {
+  padding: 8px 14px;
+  min-height: 38px;
+  font-size: 14px;
+}
+
+/* 3. In-Game Widescreen Landscape HUD (Vertical Left Player Rail + Bottom-Left Nav + Bottom-Right Dock) */
+.phone-shell[data-layout="landscape"] .mp-top-hud {
+  inset: 0;
+  height: 100%;
+  padding-top: 5px;
+  background: none;
+}
+.phone-shell[data-layout="landscape"] .mp-hud-top {
+  height: 32px;
+  padding: 0 10px;
+}
+.phone-shell[data-layout="landscape"] .mp-player-strip,
+.phone-shell[data-layout="landscape"] .mp-player-strip--duo,
+.phone-shell[data-layout="landscape"] .mp-player-strip--trio {
+  position: absolute;
+  top: 40px;
+  left: 8px;
+  bottom: 54px;
+  width: 146px;
+  margin-top: 0;
+  padding: 6px 4px 6px 2px;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 7px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  pointer-events: auto;
+}
+.phone-shell[data-layout="landscape"] .mp-player-strip .mp-pcard,
+.phone-shell[data-layout="landscape"] .mp-player-strip--duo .mp-pcard,
+.phone-shell[data-layout="landscape"] .mp-player-strip--trio .mp-pcard {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: 0 0 auto;
+  min-height: 52px;
+  padding: 3.5px 6px 3.5px 4px;
+  border-radius: 13px;
+}
+.phone-shell[data-layout="landscape"] .mp-pcard__cash {
+  font-size: 12.5px;
+}
+.phone-shell[data-layout="landscape"] .mp-pcard__name {
+  font-size: 10px;
+}
+
+.phone-shell[data-layout="landscape"] .mp-bottom-hud {
+  inset: 0;
+  height: 100%;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+/* Compact Floating Bottom-Left 4-Tab Nav Pill Bar */
+.phone-shell[data-layout="landscape"] .mp-bottom-nav {
+  position: absolute;
+  left: 8px;
+  bottom: 7px;
+  width: 336px;
+  height: 40px;
+  padding: 3px 4px;
+  border-radius: 15px;
+  border: 2px solid #F0BA38;
+  gap: 3px;
+  box-shadow: 0 4px 16px rgba(3, 22, 32, 0.45);
+}
+.phone-shell[data-layout="landscape"][data-map="cyberpunk"] .mp-bottom-nav {
+  border-color: #00E5FF;
+}
+.phone-shell[data-layout="landscape"] .mp-nav-btn {
+  flex-direction: row;
+  gap: 4px;
+  font-size: 10.5px;
+  white-space: nowrap;
+  border-radius: 11px;
+  padding: 2px 5px;
+}
+.phone-shell[data-layout="landscape"] .mp-nav-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.phone-shell[data-layout="landscape"] .mp-nav-badge {
+  top: -3px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  font-size: 8.5px;
+}
+
+/* ActionDock neatly anchored Bottom-Right so Center 3D Board stays 100% unobstructed */
+.phone-shell[data-layout="landscape"] .mp-dock-wrap {
+  position: absolute;
+  right: 10px;
+  bottom: 7px;
+  width: auto;
+  max-width: min(356px, calc(100% - 304px));
+  padding: 0;
+}
+
+.phone-shell[data-layout="landscape"] .mp-sale-banner,
+.phone-shell[data-layout="landscape"] .mp-trade-alert {
+  position: absolute;
+  left: 50%;
+  bottom: 54px;
+  transform: translateX(-50%);
+  width: min(360px, calc(100% - 310px));
+  margin: 0;
+}
+
+/* Landscape Sheets & Modals (percentage-based height works on BOTH real landscape & rotated90!) */
+.phone-shell[data-layout="landscape"] .mp-overlay {
+  align-items: center;
+  padding: 8px 14px;
+}
+.phone-shell[data-layout="landscape"] .mp-sheet {
+  width: min(100%, 600px);
+  max-height: 94%;
+  border-radius: 22px;
+  border: 2.5px solid #F2BC38;
+}
+.phone-shell[data-layout="landscape"][data-map="cyberpunk"] .mp-sheet {
+  border-color: #00E5FF;
+}
+.phone-shell[data-layout="landscape"] .mp-sheet--tall {
+  height: 92%;
+}
+.phone-shell[data-layout="landscape"] .mp-sheet-head {
+  padding: 10px 14px 8px;
+}
+.phone-shell[data-layout="landscape"] .mp-sheet-title {
+  font-size: 16.5px;
+}
+.phone-shell[data-layout="landscape"] .mp-toast-stack {
+  top: 44px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mp-home-sunbeams,
   .mp-home-cloud,

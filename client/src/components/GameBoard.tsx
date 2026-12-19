@@ -17,7 +17,7 @@ import {
 } from '@shared/boardData.js';
 import { getRingColor } from '@shared/cosmetics.js';
 import { getEffectiveRent } from '@shared/engine.js';
-import type { GameAction, GameState, TileDef } from '@shared/types';
+import type { GameAction, GameState, MapId, TileDef } from '@shared/types';
 import { getTileLayout } from '../game3d/constants';
 import {
   BoardScene,
@@ -62,6 +62,9 @@ export interface GameBoardProps {
   isMyTurn?: boolean;
   onAction?: (action: GameAction, actingPlayerId?: string) => void;
   onSpecialSfx?: (kind: SpecialSfxKind) => void;
+  mapId?: MapId;
+  layoutMode?: 'portrait' | 'landscape';
+  rotated90?: boolean;
 }
 
 interface BurstState extends DiceRevealInfo {
@@ -161,10 +164,12 @@ function clampBoxToViewport(
   b: LabelBox,
   vw: number,
   topSafe: number,
-  botSafe: number
+  botSafe: number,
+  leftSafe = 5,
+  rightSafe = 5
 ): void {
-  const minX = b.hw + 5;
-  const maxX = Math.max(minX, vw - b.hw - 5);
+  const minX = leftSafe + b.hw;
+  const maxX = Math.max(minX, vw - b.hw - rightSafe);
   const minY = topSafe + b.hh;
   const maxY = Math.max(minY, botSafe - b.hh);
   b.x = Math.max(minX, Math.min(maxX, b.x));
@@ -176,7 +181,9 @@ function resolveLabelOverlaps(
   obstacles: FixedRect[],
   vw: number,
   topSafe: number,
-  botSafe: number
+  botSafe: number,
+  leftSafe = 5,
+  rightSafe = 5
 ): void {
   const gapX = 3;
   const gapY = 2.5;
@@ -244,7 +251,7 @@ function resolveLabelOverlaps(
 
     // Strictly clamp every pill inside viewport & HUD safe bounds
     for (let i = 0; i < boxes.length; i++) {
-      clampBoxToViewport(boxes[i], vw, topSafe, botSafe);
+      clampBoxToViewport(boxes[i], vw, topSafe, botSafe, leftSafe, rightSafe);
     }
   }
 }
@@ -489,6 +496,9 @@ export function GameBoard({
   isMyTurn,
   onAction,
   onSpecialSfx,
+  mapId = 'tropical',
+  layoutMode = 'portrait',
+  rotated90 = false,
 }: GameBoardProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<BoardScene | null>(null);
@@ -543,6 +553,8 @@ export function GameBoard({
   const zoomDetailRef = useRef(zoomDetail);
   const activeSpotlightRef = useRef<number | null>(activeSpotlightTile);
   const festivalTileRef = useRef<number | null>(game.festival?.tileIndex ?? null);
+  const layoutModeRef = useRef(layoutMode);
+  const rotated90Ref = useRef(rotated90);
 
   onSelectTileRef.current = onSelectTile;
   onActionRef.current = onAction;
@@ -557,6 +569,8 @@ export function GameBoard({
   showAllPricesRef.current = showAllPrices;
   activeSpotlightRef.current = activeSpotlightTile;
   festivalTileRef.current = game.festival?.tileIndex ?? null;
+  layoutModeRef.current = layoutMode;
+  rotated90Ref.current = rotated90;
 
   const currentPlayer = game.players[game.currentPlayerIndex];
   const effectiveIsMyTurn =
@@ -584,7 +598,7 @@ export function GameBoard({
     setJailAlert(null);
   }, []);
 
-  // Mount Three.js BoardScene once
+  // Mount Three.js BoardScene (rebuilds cleanly when mapId switches Tropical <-> Cyberpunk)
   useEffect(() => {
     const container = hostRef.current;
     if (!container) return;
@@ -593,6 +607,8 @@ export function GameBoard({
     try {
       controller = new BoardScene({
         container,
+        mapId,
+        rotated90: rotated90Ref.current,
         onSelectTile: (tileIndex) => onSelectTileRef.current(tileIndex),
         onQuickSelectTile: (tileIndex) => {
           const phase = latestGameRef.current.phase;
@@ -663,13 +679,16 @@ export function GameBoard({
           const allMode = showAllPricesRef.current;
           const isZoomDetail = zoomDetailRef.current;
           const spotIdx = activeSpotlightRef.current;
-          const topSafe = vh < 700 ? 148 : 164;
-          const botSafe = vh < 700 ? vh - 148 : vh - 196;
+          const isLandscape = layoutModeRef.current === 'landscape' || vw > vh * 1.15;
+          const leftSafe = isLandscape ? 156 : 5;
+          const rightSafe = isLandscape ? 12 : 5;
+          const topSafe = isLandscape ? 64 : vh < 700 ? 148 : 164;
+          const botSafe = isLandscape ? vh - 24 : vh < 700 ? vh - 148 : vh - 196;
 
-          // Right-side floating camera controls safe obstacle box
-          const camW = vh < 700 ? 48 : 54;
-          const camTop = vh < 700 ? 142 : 160;
-          const camBot = vh < 700 ? 270 : 306;
+          // Right-side floating camera controls safe obstacle box (+ bottom-right ĐỔ orb in landscape)
+          const camW = isLandscape ? 48 : vh < 700 ? 48 : 54;
+          const camTop = isLandscape ? 46 : vh < 700 ? 142 : 160;
+          const camBot = isLandscape ? 168 : vh < 700 ? 270 : 306;
           const obstacles: FixedRect[] = [
             {
               x: vw - camW * 0.5,
@@ -679,6 +698,16 @@ export function GameBoard({
               pushLeft: true,
             },
           ];
+          if (isLandscape) {
+            // Keep Retina labels clear of bottom-right landscape ĐỔ orb / dock area
+            obstacles.push({
+              x: vw - 66,
+              y: vh - 68,
+              hw: 66,
+              hh: 68,
+              pushLeft: true,
+            });
+          }
 
           // 2. Project player mascot head anchors (floating texts & emotes)
           const map = anchorRefs.current;
@@ -708,7 +737,7 @@ export function GameBoard({
                 const festBtn = festEl.firstElementChild as HTMLElement | null;
                 const fhw = Math.max(24, (festBtn?.offsetWidth || 54) * 0.5);
                 const fhh = Math.max(10, (festBtn?.offsetHeight || 22) * 0.5);
-                const tx = Math.max(fhw + 6, Math.min(vw - fhw - 6, pt.x));
+                const tx = Math.max(leftSafe + fhw + 4, Math.min(vw - rightSafe - fhw - 4, pt.x));
                 const ty = Math.max(topSafe + fhh * 2 + 22, Math.min(botSafe, pt.y));
                 festEl.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
                 obstacles.push({
@@ -734,9 +763,12 @@ export function GameBoard({
                 const spotBtn = spotEl.firstElementChild as HTMLElement | null;
                 const spotHalfW = Math.max(62, Math.min(108, (spotBtn?.offsetWidth || 164) * 0.5));
                 const spotH = Math.max(44, Math.min(82, spotBtn?.offsetHeight || 62));
-                const tx = Math.max(spotHalfW + 10, Math.min(vw - spotHalfW - 10, pt.x));
-                const minSpotY = (vh < 700 ? 156 : 172) + spotH;
-                const maxSpotY = vh - (vh < 700 ? 116 : 128);
+                const tx = Math.max(
+                  leftSafe + spotHalfW + 8,
+                  Math.min(vw - rightSafe - spotHalfW - 8, pt.x)
+                );
+                const minSpotY = (isLandscape ? 54 : vh < 700 ? 156 : 172) + spotH;
+                const maxSpotY = vh - (isLandscape ? 26 : vh < 700 ? 116 : 128);
                 const ty = Math.max(minSpotY, Math.min(maxSpotY, pt.y));
                 spotEl.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
                 obstacles.push({
@@ -875,14 +907,14 @@ export function GameBoard({
                 hw: dims.hw,
                 hh: dims.hh,
               };
-              clampBoxToViewport(box, vw, topSafe, botSafe);
+              clampBoxToViewport(box, vw, topSafe, botSafe, leftSafe, rightSafe);
               boxes.push(box);
             }
           }
 
           // 6. Run deterministic 2D AABB repulsion so ZERO pills overlap or clip off-screen
           if (boxes.length > 0) {
-            resolveLabelOverlaps(boxes, obstacles, vw, topSafe, botSafe);
+            resolveLabelOverlaps(boxes, obstacles, vw, topSafe, botSafe, leftSafe, rightSafe);
             for (let i = 0; i < boxes.length; i++) {
               const b = boxes[i];
               b.el.style.transform = `translate3d(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px, 0)`;
@@ -936,7 +968,11 @@ export function GameBoard({
       sceneRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [triggerJailOverlay]);
+  }, [triggerJailOverlay, mapId]);
+
+  useEffect(() => {
+    sceneRef.current?.setRotated90(rotated90);
+  }, [rotated90]);
 
   // Push GameState & turn context synchronously before paint so animating gates fire without a 1-frame popup flash
   useLayoutEffect(() => {

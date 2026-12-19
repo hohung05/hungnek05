@@ -1,14 +1,18 @@
 import { useState, type FormEvent } from 'react';
-import { Bot, PlusCircle, Smartphone, Sparkles, X } from 'lucide-react';
-import type { AvatarConfig } from '@shared/types';
+import { Bot, Monitor, PlusCircle, RotateCw, Smartphone, Sparkles, X } from 'lucide-react';
+import type { AvatarConfig, MapId } from '@shared/types';
 import type { TransportMode } from '../transport/types';
 import { AudioControls } from './AudioControls';
 import { Mascot3DPreview } from './Mascot3DPreview';
 import { soundEngine } from '../audio/soundEngine';
 
+export type LayoutMode = 'portrait' | 'landscape';
+
 export interface HomeScreenProps {
   name: string;
   avatar: AvatarConfig;
+  mapId: MapId;
+  layoutMode: LayoutMode;
   onlineMode: 'socket' | 'peer';
   backendAvailable: boolean;
   backendChecked: boolean;
@@ -16,6 +20,8 @@ export interface HomeScreenProps {
   busy: boolean;
   error: string | null;
   hidePreview?: boolean;
+  onSelectMap: (mapId: MapId) => void;
+  onToggleLayoutMode: () => void;
   onClearError: () => void;
   onToggleOnlineMode: () => void;
   onOpenWardrobe: () => void;
@@ -99,6 +105,8 @@ function SparkleMotif({ className, size = 18 }: { className: string; size?: numb
 export function HomeScreen({
   name,
   avatar,
+  mapId,
+  layoutMode,
   onlineMode,
   backendAvailable,
   backendChecked,
@@ -106,6 +114,8 @@ export function HomeScreen({
   busy,
   error,
   hidePreview = false,
+  onSelectMap,
+  onToggleLayoutMode,
   onClearError,
   onToggleOnlineMode,
   onOpenWardrobe,
@@ -159,7 +169,32 @@ export function HomeScreen({
           <span className="mp-truncate">{conn.label}</span>
           {conn.sub && <span className="mp-conn-pill__sub">{conn.sub}</span>}
         </button>
-        <AudioControls compact />
+        <div className="mp-top-tools">
+          <button
+            type="button"
+            className={`mp-orient-pill ${layoutMode === 'landscape' ? 'is-landscape' : ''}`}
+            onClick={() => {
+              soundEngine.play('click');
+              onToggleLayoutMode();
+            }}
+            title={
+              layoutMode === 'landscape'
+                ? 'Đang ở chế độ Màn hình Ngang — Chạm để xoay Dọc'
+                : 'Đang ở chế độ Màn hình Dọc — Chạm để xoay Ngang'
+            }
+            aria-label={
+              layoutMode === 'landscape' ? 'Chuyển sang màn hình dọc' : 'Chuyển sang màn hình ngang'
+            }
+          >
+            {layoutMode === 'landscape' ? (
+              <Monitor size={13} strokeWidth={2.6} />
+            ) : (
+              <Smartphone size={13} strokeWidth={2.6} />
+            )}
+            <span>{layoutMode === 'landscape' ? 'Ngang' : 'Dọc'}</span>
+          </button>
+          <AudioControls compact />
+        </div>
       </header>
 
       <main className="mp-home-main">
@@ -206,124 +241,193 @@ export function HomeScreen({
           </div>
         )}
 
-        <section className="mp-hero">
-          <div className="mp-hero-emblem">
-            <div className="mp-hero-badge">
-              <h1 className="mp-hero-title">MOCHIPOLY</h1>
+        <div className="mp-home-col mp-home-col--left">
+          <section className="mp-hero">
+            <div className="mp-hero-emblem">
+              <div className="mp-hero-badge">
+                <h1 className="mp-hero-title">MOCHIPOLY</h1>
+              </div>
             </div>
-          </div>
-          <p className="mp-hero-sub">Cờ Tỉ Phú 3D • Sân Bay • Giải Đấu</p>
-        </section>
+            <p className="mp-hero-sub">
+              {mapId === 'cyberpunk'
+                ? 'Cyberpunk 2099 • Chuẩn Hasbro C1009'
+                : 'Cờ Tỉ Phú 3D • Sân Bay • Giải Đấu'}
+            </p>
+          </section>
 
-        <section className="mp-showcase">
-          <div className="mp-showcase__stage">
-            <div className="mp-showcase__halo" aria-hidden="true" />
-            <div className="mp-showcase__pedestal" aria-hidden="true" />
-            <div className="mp-showcase__preview">
-              {!hidePreview ? (
-                <Mascot3DPreview
-                  avatar={avatar}
-                  size={168}
-                  mood="happy"
-                  interactive
-                  showHint
-                  onClick={() => {
-                    soundEngine.play('click');
-                    onOpenWardrobe();
-                  }}
-                />
-              ) : (
-                <div style={{ width: 168, height: 168 }} aria-hidden="true" />
-              )}
+          <section className="mp-showcase">
+            <div className="mp-showcase__stage">
+              <div className="mp-showcase__halo" aria-hidden="true" />
+              <div className="mp-showcase__pedestal" aria-hidden="true" />
+              <div className="mp-showcase__preview">
+                {!hidePreview ? (
+                  <Mascot3DPreview
+                    avatar={avatar}
+                    size={layoutMode === 'landscape' ? 142 : 168}
+                    mood="happy"
+                    interactive
+                    showHint
+                    onClick={() => {
+                      soundEngine.play('click');
+                      onOpenWardrobe();
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      width: layoutMode === 'landscape' ? 142 : 168,
+                      height: layoutMode === 'landscape' ? 142 : 168,
+                    }}
+                    aria-hidden="true"
+                  />
+                )}
+              </div>
             </div>
-          </div>
-          <div className="mp-showcase__name mp-truncate">{name}</div>
-          <button
-            type="button"
-            className="btn btn-gold mp-showcase__btn"
-            onClick={() => {
-              soundEngine.play('click');
-              onOpenWardrobe();
-            }}
-          >
-            <Sparkles size={15} strokeWidth={2.6} />
-            Tủ đồ &amp; Nhân vật
-          </button>
-        </section>
-
-        {error && (
-          <div className="mp-inline-error" role="alert">
-            <span>{error}</span>
-            <button type="button" onClick={onClearError} aria-label="Đóng thông báo lỗi">
-              <X size={15} />
-            </button>
-          </div>
-        )}
-
-        <section className="mp-action-card">
-          <button
-            type="button"
-            className="btn btn-primary mp-btn-lg"
-            disabled={busy}
-            onClick={() => {
-              soundEngine.play('click');
-              onCreateOnline();
-            }}
-          >
-            <PlusCircle size={19} strokeWidth={2.6} />
-            {busy ? 'Đang kết nối...' : 'Tạo phòng chơi với bạn'}
-          </button>
-
-          <form className="mp-join-row" onSubmit={handleJoinSubmit}>
-            <input
-              type="text"
-              className="mp-code-input"
-              value={codeInput}
-              onChange={(e) =>
-                setCodeInput(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6))
-              }
-              placeholder="Nhập mã phòng (6 ký tự)"
-              maxLength={6}
-              autoCapitalize="characters"
-              autoCorrect="off"
-              spellCheck={false}
-              aria-label="Nhập mã phòng 6 ký tự"
-            />
+            <div className="mp-showcase__name mp-truncate">{name}</div>
             <button
-              type="submit"
-              className="btn btn-sky mp-join-btn"
-              disabled={busy || codeInput.trim().length < 4}
+              type="button"
+              className="btn btn-gold mp-showcase__btn"
+              onClick={() => {
+                soundEngine.play('click');
+                onOpenWardrobe();
+              }}
             >
-              Vào
+              <Sparkles size={15} strokeWidth={2.6} />
+              Tủ đồ &amp; Nhân vật
             </button>
-          </form>
-        </section>
+          </section>
+        </div>
 
-        <div className="mp-offline-row">
-          <button
-            type="button"
-            className="btn btn-mint mp-offline-btn"
-            disabled={busy}
-            onClick={() => {
-              soundEngine.play('click');
-              onStartVsBot();
-            }}
-          >
-            <Bot size={17} strokeWidth={2.5} />
-            Đấu với Bot
-          </button>
-          <button
-            type="button"
-            className="btn btn-cream mp-offline-btn"
-            disabled={busy}
-            onClick={() => {
-              soundEngine.play('click');
-              onStartPassAndPlay();
-            }}
-          >
-            <Smartphone size={17} strokeWidth={2.5} />
-            Chuyền máy
-          </button>
+        <div className="mp-home-col mp-home-col--right">
+          {error && (
+            <div className="mp-inline-error" role="alert">
+              <span>{error}</span>
+              <button type="button" onClick={onClearError} aria-label="Đóng thông báo lỗi">
+                <X size={15} />
+              </button>
+            </div>
+          )}
+
+          {/* Dedicated Map & Screen Mode Selector */}
+          <section className="mp-mode-selector" aria-label="Chọn bản đồ và chế độ màn hình">
+            <div className="mp-map-pills">
+              <button
+                type="button"
+                className={`mp-map-pill mp-map-pill--tropical ${mapId === 'tropical' ? 'is-active' : ''}`}
+                onClick={() => {
+                  soundEngine.play('click');
+                  onSelectMap('tropical');
+                }}
+                aria-pressed={mapId === 'tropical'}
+              >
+                <span className="mp-map-pill__icon">🏝️</span>
+                <span className="mp-map-pill__meta">
+                  <span className="mp-map-pill__title">Đảo Nhiệt Đới</span>
+                  <span className="mp-map-pill__sub">Kinh điển</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`mp-map-pill mp-map-pill--cyber ${mapId === 'cyberpunk' ? 'is-active' : ''}`}
+                onClick={() => {
+                  soundEngine.play('click');
+                  onSelectMap('cyberpunk');
+                }}
+                aria-pressed={mapId === 'cyberpunk'}
+              >
+                <span className="mp-map-pill__icon">🌆</span>
+                <span className="mp-map-pill__meta">
+                  <span className="mp-map-pill__title">Cyberpunk 2099</span>
+                  <span className="mp-map-pill__sub">Neon 3D</span>
+                </span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className={`mp-screen-mode-bar ${layoutMode === 'landscape' ? 'is-landscape' : ''}`}
+              onClick={() => {
+                soundEngine.play('click');
+                onToggleLayoutMode();
+              }}
+              aria-pressed={layoutMode === 'landscape'}
+            >
+              <span className="mp-screen-mode-bar__left">
+                <RotateCw size={14} strokeWidth={2.7} />
+                <span>Chế độ màn hình</span>
+              </span>
+              <span className="mp-screen-mode-bar__seg">
+                <span className={layoutMode === 'portrait' ? 'is-on' : ''}>📱 Dọc</span>
+                <span className={layoutMode === 'landscape' ? 'is-on' : ''}>🖥️ Ngang</span>
+              </span>
+            </button>
+          </section>
+
+          <section className="mp-action-card">
+            <button
+              type="button"
+              className="btn btn-primary mp-btn-lg"
+              disabled={busy}
+              onClick={() => {
+                soundEngine.play('click');
+                onCreateOnline();
+              }}
+            >
+              <PlusCircle size={19} strokeWidth={2.6} />
+              {busy ? 'Đang kết nối...' : 'Tạo phòng chơi với bạn'}
+            </button>
+
+            <form className="mp-join-row" onSubmit={handleJoinSubmit}>
+              <input
+                type="text"
+                className="mp-code-input"
+                value={codeInput}
+                onChange={(e) =>
+                  setCodeInput(e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6))
+                }
+                placeholder="Nhập mã phòng (6 ký tự)"
+                maxLength={6}
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-label="Nhập mã phòng 6 ký tự"
+              />
+              <button
+                type="submit"
+                className="btn btn-sky mp-join-btn"
+                disabled={busy || codeInput.trim().length < 4}
+              >
+                Vào
+              </button>
+            </form>
+          </section>
+
+          <div className="mp-offline-row">
+            <button
+              type="button"
+              className="btn btn-mint mp-offline-btn"
+              disabled={busy}
+              onClick={() => {
+                soundEngine.play('click');
+                onStartVsBot();
+              }}
+            >
+              <Bot size={17} strokeWidth={2.5} />
+              Đấu với Bot
+            </button>
+            <button
+              type="button"
+              className="btn btn-cream mp-offline-btn"
+              disabled={busy}
+              onClick={() => {
+                soundEngine.play('click');
+                onStartPassAndPlay();
+              }}
+            >
+              <Smartphone size={17} strokeWidth={2.5} />
+              Chuyền máy
+            </button>
+          </div>
         </div>
       </main>
 

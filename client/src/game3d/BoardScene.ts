@@ -15,12 +15,14 @@ import type {
   CardDeck,
   GameEvent,
   GameState,
+  MapId,
   MoveRecord,
   PlayerState,
 } from '@shared/types';
 import {
   BANK_ANCHOR,
   CAMERA_DEFAULTS,
+  CYBER_HORIZON_COLOR,
   OCEAN_HORIZON_COLOR,
   getOverviewCameraDistance,
   getTileLayout,
@@ -94,6 +96,8 @@ export interface FrameProjectionHelpers {
 
 export interface BoardSceneOptions {
   container: HTMLElement;
+  mapId?: MapId;
+  rotated90?: boolean;
   onSelectTile?: (tileIndex: number) => void;
   onQuickSelectTile?: (tileIndex: number) => void;
   onDiceBounce?: (bounceIndex: number) => void;
@@ -327,6 +331,8 @@ function extractJailReason(events: GameEvent[]): string {
 export class BoardScene {
   private readonly container: HTMLElement;
   private readonly opts: BoardSceneOptions;
+  private readonly mapId: MapId;
+  private rotated90 = false;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
@@ -411,6 +417,9 @@ export class BoardScene {
 
   constructor(options: BoardSceneOptions) {
     this.opts = options;
+    this.mapId = options.mapId === 'cyberpunk' ? 'cyberpunk' : 'tropical';
+    this.rotated90 = Boolean(options.rotated90);
+    const isCyber = this.mapId === 'cyberpunk';
     this.container = options.container;
     this.width = Math.max(1, this.container.clientWidth || 390);
     this.height = Math.max(1, this.container.clientHeight || 844);
@@ -423,7 +432,7 @@ export class BoardScene {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = isCyber ? 1.14 : 1.08;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -432,10 +441,11 @@ export class BoardScene {
 
     const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 1);
 
-    // 2. Scene & tropical horizon fog
+    // 2. Scene & horizon fog (tropical turquoise vs cyberpunk midnight-violet)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(OCEAN_HORIZON_COLOR);
-    this.scene.fog = new THREE.FogExp2(OCEAN_HORIZON_COLOR, 0.004);
+    const horizonColor = isCyber ? CYBER_HORIZON_COLOR : OCEAN_HORIZON_COLOR;
+    this.scene.background = new THREE.Color(horizonColor);
+    this.scene.fog = new THREE.FogExp2(horizonColor, isCyber ? 0.0036 : 0.004);
 
     // 3. Camera
     const aspect = this.width / this.height;
@@ -455,8 +465,10 @@ export class BoardScene {
     this.curPitch = 1.08;
     this.goalPitch = initPitch;
 
-    // 4. Sunlit tropical 3-point lighting
-    const hemi = new THREE.HemisphereLight(0xe8f9ff, 0x2b9eb3, 0.95);
+    // 4. 3-point lighting (Sunlit Tropical vs Luminous Neon Cyberpunk)
+    const hemi = isCyber
+      ? new THREE.HemisphereLight(0xb3f2ff, 0x3b1263, 1.08)
+      : new THREE.HemisphereLight(0xe8f9ff, 0x2b9eb3, 0.95);
     hemi.position.set(0, 30, 0);
     this.scene.add(hemi);
 
@@ -464,7 +476,7 @@ export class BoardScene {
       this.width < 500 || (typeof window !== 'undefined' && window.innerWidth < 500);
     const shadowSize = isMobile ? 1024 : 2048;
 
-    const sun = new THREE.DirectionalLight(0xfff4dc, 1.85);
+    const sun = new THREE.DirectionalLight(isCyber ? 0xe0f6ff : 0xfff4dc, isCyber ? 1.72 : 1.85);
     sun.position.set(16, 28, 12);
     sun.castShadow = true;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
@@ -478,22 +490,23 @@ export class BoardScene {
     sun.shadow.normalBias = 0.03;
     this.scene.add(sun);
 
-    // Soft cool-gold rim light from behind-left to pop chibi mascots & buildings
-    const rim = new THREE.DirectionalLight(0xffe9b5, 0.72);
+    // Soft gold rim light (Tropical) or electric hot-magenta neon rim light (Cyberpunk)
+    const rim = new THREE.DirectionalLight(isCyber ? 0xff4fa6 : 0xffe9b5, isCyber ? 1.08 : 0.72);
     rim.position.set(-16, 14, -10);
     this.scene.add(rim);
 
     // 5. World modules
-    this.env = createWorldEnvironment(maxAnisotropy);
+    this.env = createWorldEnvironment(maxAnisotropy, this.mapId);
     this.scene.add(this.env.group);
     this.hitMeshes = this.env.tiles.map((t) => t.hitMesh);
 
     this.buildings = createBuildingManager({
+      mapId: this.mapId,
       onPop: (tileIndex, isHotel) => this.handleBuildingPop(tileIndex, isHotel),
     });
     this.scene.add(this.buildings.group);
 
-    this.dicePair = createDicePair('ruby', maxAnisotropy);
+    this.dicePair = createDicePair(isCyber ? 'cyber' : 'ruby', maxAnisotropy);
     this.scene.add(this.dicePair.group);
 
     this.effects = createEffectsManager();
@@ -531,6 +544,10 @@ export class BoardScene {
   }
 
   // ---- Public API ----
+
+  public setRotated90(rotated: boolean): void {
+    this.rotated90 = Boolean(rotated);
+  }
 
   public setInteractionContext(isMyTurn: boolean, myPlayerId: string): void {
     const changed =
@@ -1709,6 +1726,17 @@ export class BoardScene {
     if (aspect < 0.78) {
       return new THREE.Vector3(0.45, -0.35, 0.45);
     }
+    // In widescreen landscape, shift target slightly screen-left (-CAM_RIGHT) & screen-up (+CAM_FWD)
+    // so the 3D diamond visually centers cleanly between the left player rail and bottom-right dock
+    if (aspect > 1.15) {
+      const rightShift = -0.68;
+      const fwdShift = 0.16;
+      return new THREE.Vector3(
+        rightShift * CAM_RIGHT_X + fwdShift * CAM_FWD_X,
+        -0.25,
+        rightShift * CAM_RIGHT_Z + fwdShift * CAM_FWD_Z
+      );
+    }
     return new THREE.Vector3(0, -0.25, 0);
   }
 
@@ -1794,10 +1822,20 @@ export class BoardScene {
         this.targetTileIndex;
       if (typeof tileIdx === 'number') {
         const l = getTileLayout(tileIdx);
-        // Bias target toward (+X, +Z) on portrait so the landing tile sits cleanly above the glossy card
-        const isPortrait = this.width / Math.max(1, this.height) < 0.78;
-        const shift = isPortrait ? 1.55 : 0.4;
-        this.goalTarget.set(l.x + shift, 0.15, l.z + shift);
+        const aspect = this.width / Math.max(1, this.height);
+        if (aspect < 0.78) {
+          // Bias target toward (+X, +Z) on portrait so the landing tile sits cleanly above the glossy card
+          this.goalTarget.set(l.x + 1.55, 0.15, l.z + 1.55);
+        } else if (aspect > 1.15) {
+          // Bias target slightly right on landscape so the landing tile sits visibly beside the right card
+          this.goalTarget.set(
+            l.x + 1.15 * CAM_RIGHT_X,
+            0.15,
+            l.z + 1.15 * CAM_RIGHT_Z
+          );
+        } else {
+          this.goalTarget.set(l.x + 0.4, 0.15, l.z + 0.4);
+        }
         this.clampGoalTarget();
       }
       this.goalDist = this.overviewDist * 0.62;
@@ -1898,11 +1936,37 @@ export class BoardScene {
     return Math.hypot(vals[0].x - vals[1].x, vals[0].y - vals[1].y);
   }
 
-  private raycastTile(clientX: number, clientY: number): number | null {
+  /**
+   * Maps viewport clientX/clientY into the canvas's logical (width × height) coordinates,
+   * automatically inverting the clockwise 90° CSS rotation used when landscape mode runs
+   * on a portrait-locked mobile viewport.
+   */
+  private clientToLocal(clientX: number, clientY: number): { x: number; y: number } | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    this.ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    this.ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const u = (clientX - rect.left) / rect.width;
+    const v = (clientY - rect.top) / rect.height;
+    const isRot90 =
+      this.rotated90 ||
+      ((rect.height > rect.width) !== (this.height > this.width) &&
+        Math.abs(rect.width - rect.height) > 20);
+    if (isRot90) {
+      return {
+        x: v * this.width,
+        y: (1 - u) * this.height,
+      };
+    }
+    return {
+      x: u * this.width,
+      y: v * this.height,
+    };
+  }
+
+  private raycastTile(clientX: number, clientY: number): number | null {
+    const local = this.clientToLocal(clientX, clientY);
+    if (!local) return null;
+    this.ndc.x = (local.x / Math.max(1, this.width)) * 2 - 1;
+    this.ndc.y = -(local.y / Math.max(1, this.height)) * 2 + 1;
     this.raycaster.setFromCamera(this.ndc, this.camera);
     const hits = this.raycaster.intersectObjects(this.hitMeshes, false);
     if (hits.length === 0) return null;
@@ -1912,11 +1976,12 @@ export class BoardScene {
 
   private handlePointerDown = (e: PointerEvent): void => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const local = this.clientToLocal(e.clientX, e.clientY) ?? { x: e.clientX, y: e.clientY };
     this.pointers.set(e.pointerId, {
-      x: e.clientX,
-      y: e.clientY,
-      startX: e.clientX,
-      startY: e.clientY,
+      x: local.x,
+      y: local.y,
+      startX: local.x,
+      startY: local.y,
     });
     try {
       this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -1941,10 +2006,11 @@ export class BoardScene {
   private handlePointerMove = (e: PointerEvent): void => {
     const track = this.pointers.get(e.pointerId);
     if (!track) return;
-    const dx = e.clientX - track.x;
-    const dy = e.clientY - track.y;
-    track.x = e.clientX;
-    track.y = e.clientY;
+    const local = this.clientToLocal(e.clientX, e.clientY) ?? { x: e.clientX, y: e.clientY };
+    const dx = local.x - track.x;
+    const dy = local.y - track.y;
+    track.x = local.x;
+    track.y = local.y;
 
     if (this.pointers.size >= 2) {
       const distNow = Math.max(1, this.getPinchDistance());
@@ -1989,12 +2055,13 @@ export class BoardScene {
       // Ignore
     }
 
+    const local = this.clientToLocal(e.clientX, e.clientY) ?? { x: e.clientX, y: e.clientY };
     const wasTap =
       track &&
       !this.isDragging &&
       !this.wasMultiTouch &&
       e.type === 'pointerup' &&
-      Math.hypot(e.clientX - track.startX, e.clientY - track.startY) < TAP_MOVE_PX;
+      Math.hypot(local.x - track.startX, local.y - track.startY) < TAP_MOVE_PX;
 
     if (this.pointers.size === 0) {
       if (this.isDragging) {
@@ -2012,7 +2079,7 @@ export class BoardScene {
     const isDoubleTap =
       prev !== null &&
       now - prev.time <= DOUBLE_TAP_MS &&
-      Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= DOUBLE_TAP_PX;
+      Math.hypot(local.x - prev.x, local.y - prev.y) <= DOUBLE_TAP_PX;
 
     const hitTile = this.raycastTile(e.clientX, e.clientY);
 
@@ -2034,7 +2101,7 @@ export class BoardScene {
       return;
     }
 
-    this.lastTap = { time: now, x: e.clientX, y: e.clientY };
+    this.lastTap = { time: now, x: local.x, y: local.y };
     if (hitTile !== null) {
       this.env.triggerTileDip(hitTile, 0.55);
       this.opts.onSelectTile?.(hitTile);

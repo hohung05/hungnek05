@@ -102,15 +102,17 @@ export function createDicePair(
     const tex = createDieFaceTexture(val, style, maxAnisotropy);
     return new THREE.MeshStandardMaterial({
       map: tex,
-      roughness: style === 'ruby' ? 0.2 : 0.26,
-      metalness: style === 'ruby' ? 0.16 : 0.06,
-      emissive: new THREE.Color(style === 'ruby' ? 0x6b0b18 : 0x2a2015),
-      emissiveIntensity: style === 'ruby' ? 0.34 : 0.08,
+      roughness: style === 'cyber' ? 0.16 : style === 'ruby' ? 0.2 : 0.26,
+      metalness: style === 'cyber' ? 0.42 : style === 'ruby' ? 0.16 : 0.06,
+      emissive: new THREE.Color(
+        style === 'cyber' ? 0x06354d : style === 'ruby' ? 0x6b0b18 : 0x2a2015
+      ),
+      emissiveIntensity: style === 'cyber' ? 0.42 : style === 'ruby' ? 0.34 : 0.08,
     });
   });
 
   const shadowTex = createSoftGlowTexture('#0a0408');
-  const auraTex = createSoftGlowTexture('#ffcf56');
+  const auraTex = createSoftGlowTexture(style === 'cyber' ? '#00f0ff' : '#ffcf56');
 
   const shadowMat = new THREE.MeshBasicMaterial({
     map: shadowTex,
@@ -138,9 +140,9 @@ export function createDicePair(
 
     const auraMat = new THREE.MeshBasicMaterial({
       map: auraTex,
-      color: style === 'ruby' ? 0xffd166 : 0xfff3bf,
+      color: style === 'cyber' ? 0x00f0ff : style === 'ruby' ? 0xffd166 : 0xfff3bf,
       transparent: true,
-      opacity: 0.52,
+      opacity: style === 'cyber' ? 0.62 : 0.52,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });

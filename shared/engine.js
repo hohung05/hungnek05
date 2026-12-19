@@ -29,6 +29,7 @@ export const DEFAULT_RULES = {
   fastStart: false,
   auctionSeconds: 12,
   turnSeconds: 25,
+  mapId: 'tropical',
 };
 
 const MAX_RECENT_EVENTS = 30;
@@ -97,6 +98,7 @@ function sanitizeRules(partial) {
     Number.isFinite(rawTurnSec) && rawTurnSec >= 10 && rawTurnSec <= 60
       ? Math.round(rawTurnSec)
       : DEFAULT_RULES.turnSeconds;
+  const mapId = src.mapId === 'cyberpunk' ? 'cyberpunk' : 'tropical';
   return {
     freeBuild:
       src.freeBuild !== undefined
@@ -105,6 +107,7 @@ function sanitizeRules(partial) {
     fastStart: Boolean(src.fastStart),
     auctionSeconds,
     turnSeconds,
+    mapId,
   };
 }
 

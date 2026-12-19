@@ -163,11 +163,14 @@ export interface CardDef {
 
 // --- Game Engine ---
 
+export type MapId = 'tropical' | 'cyberpunk';
+
 export interface GameRules {
   freeBuild: boolean;
   fastStart: boolean;
   auctionSeconds: number;
   turnSeconds: number;
+  mapId: MapId;
   /** @deprecated Kept optional for backwards compatibility; ignored by engine. */
   freeParkingPot?: boolean;
 }

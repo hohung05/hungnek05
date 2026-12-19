@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { getRingColor } from '@shared/cosmetics.js';
-import type { PlayerState, PropertyState } from '@shared/types';
+import type { MapId, PlayerState, PropertyState } from '@shared/types';
 import { COLOR_BAR_HEIGHT, getTileLayout } from './constants';
 import { createRingTexture } from './textures';
 
 export type BuildingLevel = 1 | 2 | 3 | 4 | 5;
 
 export interface BuildingManagerOptions {
+  mapId?: MapId;
   onPop?: (tileIndex: number, isHotel: boolean) => void;
 }
 
@@ -69,6 +70,10 @@ interface BuildingPool {
   matGoldStar: THREE.MeshStandardMaterial;
   matWindow: THREE.MeshStandardMaterial;
   matPole: THREE.MeshStandardMaterial;
+  matCyberWall: THREE.MeshStandardMaterial;
+  matCyberDark: THREE.MeshStandardMaterial;
+  matCyberWindow: THREE.MeshStandardMaterial;
+  matCyberCyan: THREE.MeshStandardMaterial;
 }
 
 interface OwnerBuildingMaterials {
@@ -168,54 +173,89 @@ function getPool(): BuildingPool {
         metalness: 0.78,
       })
     ),
+    matCyberWall: markShared(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e2742,
+        roughness: 0.28,
+        metalness: 0.58,
+        emissive: 0x0b1228,
+        emissiveIntensity: 0.25,
+      })
+    ),
+    matCyberDark: markShared(
+      new THREE.MeshStandardMaterial({
+        color: 0x0f1528,
+        roughness: 0.34,
+        metalness: 0.72,
+      })
+    ),
+    matCyberWindow: markShared(
+      new THREE.MeshStandardMaterial({
+        color: 0xb8fbff,
+        roughness: 0.12,
+        metalness: 0.2,
+        emissive: 0x00e5ff,
+        emissiveIntensity: 1.45,
+      })
+    ),
+    matCyberCyan: markShared(
+      new THREE.MeshStandardMaterial({
+        color: 0x4df5ff,
+        roughness: 0.16,
+        metalness: 0.4,
+        emissive: 0x00d9ff,
+        emissiveIntensity: 1.35,
+      })
+    ),
   };
   return pool;
 }
 
 function createOwnerMaterials(
   p: BuildingPool,
-  ownerHex: string
+  ownerHex: string,
+  cyber = false
 ): OwnerBuildingMaterials {
   const base = new THREE.Color(ownerHex || '#ffb703');
   const white = new THREE.Color(0xffffff);
-  const highlight = base.clone().lerp(white, 0.12);
-  const deep = base.clone().multiplyScalar(0.72);
+  const highlight = base.clone().lerp(white, cyber ? 0.22 : 0.12);
+  const deep = base.clone().multiplyScalar(cyber ? 0.65 : 0.72);
   const auraCol = base.clone().lerp(white, 0.16);
 
   return {
     roofMain: new THREE.MeshStandardMaterial({
       color: base.clone(),
-      roughness: 0.22,
-      metalness: 0.1,
-      emissive: base.clone().multiplyScalar(0.24),
+      roughness: cyber ? 0.16 : 0.22,
+      metalness: cyber ? 0.28 : 0.1,
+      emissive: base.clone().multiplyScalar(cyber ? 0.85 : 0.24),
       emissiveIntensity: 1,
     }),
     roofHighlight: new THREE.MeshStandardMaterial({
       color: highlight,
-      roughness: 0.22,
-      metalness: 0.1,
-      emissive: base.clone().multiplyScalar(0.22),
+      roughness: cyber ? 0.14 : 0.22,
+      metalness: cyber ? 0.25 : 0.1,
+      emissive: base.clone().multiplyScalar(cyber ? 0.95 : 0.22),
       emissiveIntensity: 1,
     }),
     roofDeep: new THREE.MeshStandardMaterial({
       color: deep,
-      roughness: 0.26,
-      metalness: 0.14,
-      emissive: base.clone().multiplyScalar(0.14),
+      roughness: cyber ? 0.24 : 0.26,
+      metalness: cyber ? 0.42 : 0.14,
+      emissive: base.clone().multiplyScalar(cyber ? 0.42 : 0.14),
       emissiveIntensity: 1,
     }),
     hotelFacade: new THREE.MeshStandardMaterial({
       color: base.clone(),
-      roughness: 0.2,
-      metalness: 0.16,
-      emissive: base.clone().multiplyScalar(0.22),
+      roughness: cyber ? 0.18 : 0.2,
+      metalness: cyber ? 0.38 : 0.16,
+      emissive: base.clone().multiplyScalar(cyber ? 0.56 : 0.22),
       emissiveIntensity: 1,
     }),
     hotelAura: new THREE.MeshBasicMaterial({
       map: p.auraRingTex,
       color: auraCol,
       transparent: true,
-      opacity: 0.82,
+      opacity: cyber ? 0.92 : 0.82,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
@@ -444,19 +484,196 @@ function buildHotel(p: BuildingPool, ownerMats: OwnerBuildingMaterials): THREE.G
   return g;
 }
 
+function buildCyberPod(
+  p: BuildingPool,
+  w: number,
+  h: number,
+  d: number,
+  ownerMats: OwnerBuildingMaterials,
+  options: { stories?: number; withAntenna?: boolean } = {}
+): THREE.Group {
+  const g = new THREE.Group();
+  const stories = options.stories ?? 1;
+
+  // Dark metallic cyber plinth + luminous owner-colored under-glow ring
+  const plinthH = 0.032;
+  addBox(g, p.unitBox, p.matCyberDark, w + 0.032, plinthH, d + 0.032, 0, plinthH / 2, 0, true);
+  addBox(g, p.unitBox, ownerMats.roofMain, w + 0.04, 0.018, d + 0.04, 0, plinthH + 0.01, 0, false);
+
+  // Sleek dark-titanium main tower body
+  const bodyY = plinthH + h / 2;
+  addBox(g, p.unitBox, p.matCyberWall, w, h, d, 0, bodyY, 0, true);
+
+  // Vivid glowing owner-colored vertical corner light ribs (instantly shows who owns it!)
+  for (const sx of [-w / 2 - 0.004, w / 2 + 0.004] as const) {
+    for (const sz of [-d / 2 - 0.004, d / 2 + 0.004] as const) {
+      addBox(g, p.unitBox, ownerMats.roofHighlight, 0.022, h + 0.016, 0.022, sx, bodyY, sz, false);
+    }
+  }
+
+  // Luminous stepped owner-colored futuristic roof crown
+  const capY = plinthH + h;
+  addBox(g, p.unitBox, p.matCyberDark, w + 0.036, 0.03, d + 0.036, 0, capY + 0.015, 0, true);
+  addBox(g, p.unitBox, ownerMats.roofMain, w * 0.94, 0.044, d * 0.92, 0, capY + 0.052, 0, true);
+  addBox(g, p.unitBox, ownerMats.roofHighlight, w * 0.62, 0.032, d * 0.62, 0, capY + 0.088, 0, false);
+
+  // Panoramic neon cyan window strips + glowing owner-colored entrance neon arch
+  for (const side of [-1, 1] as const) {
+    const zFace = side * (d / 2 + 0.005);
+    addBox(g, p.unitBox, ownerMats.roofHighlight, w * 0.28, 0.068, 0.012, 0, plinthH + 0.042, zFace, false);
+    const bandCount = stories + 1;
+    for (let s = 0; s < bandCount; s++) {
+      const wy = plinthH + h * (0.28 + (s / Math.max(1, bandCount)) * 0.62);
+      addBox(g, p.unitBox, p.matCyberWindow, w * 0.72, 0.026, 0.01, 0, wy, zFace, false);
+    }
+  }
+
+  // Sleek neon holo-antenna with glowing tip
+  if (options.withAntenna) {
+    const antH = 0.16;
+    const pole = new THREE.Mesh(p.unitCyl, p.matCyberDark);
+    pole.scale.set(0.01, antH, 0.01);
+    pole.position.set(0, capY + 0.1 + antH / 2, 0);
+    g.add(pole);
+    addBox(g, p.unitBox, ownerMats.roofHighlight, 0.042, 0.042, 0.042, 0, capY + 0.1 + antH, 0, false);
+  }
+
+  return g;
+}
+
+function buildCyberHotel(p: BuildingPool, ownerMats: OwnerBuildingMaterials): THREE.Group {
+  const g = new THREE.Group();
+
+  // Rotating glowing owner-colored holographic base ring
+  const aura = new THREE.Mesh(p.auraPlane, ownerMats.hotelAura);
+  aura.rotation.x = -Math.PI / 2;
+  aura.position.y = 0.014;
+  aura.userData.spinAura = true;
+  aura.userData.spinZ = true;
+  aura.renderOrder = 3;
+  g.add(aura);
+
+  // Inner spinning neon-cyan diamond pad
+  const auraInner = new THREE.Mesh(p.unitBox, p.matCyberCyan);
+  auraInner.scale.set(0.48, 0.012, 0.48);
+  auraInner.rotation.y = Math.PI / 4;
+  auraInner.position.y = 0.01;
+  auraInner.userData.spinAura = true;
+  g.add(auraInner);
+
+  // Dark titanium base deck + neon owner-colored energy trim
+  addBox(g, p.unitBox, p.matCyberDark, 0.8, 0.052, 0.38, 0, 0.026, 0, true);
+  addBox(g, p.unitBox, ownerMats.roofHighlight, 0.82, 0.024, 0.4, 0, 0.062, 0, false);
+
+  // Wide lower dark-titanium cyber arcology wings with glowing owner-colored neon framing
+  addBox(g, p.unitBox, p.matCyberWall, 0.72, 0.28, 0.31, 0, 0.214, 0, true);
+  addBox(g, p.unitBox, ownerMats.roofMain, 0.76, 0.028, 0.34, 0, 0.365, 0, false);
+
+  // Tall glowing central owner-colored cyber megatower core
+  addBox(g, p.unitBox, p.matCyberWall, 0.4, 0.36, 0.28, 0, 0.56, 0, true);
+  addBox(g, p.unitBox, ownerMats.hotelFacade, 0.43, 0.04, 0.31, 0, 0.755, 0, true);
+
+  // Four blazing vertical owner-colored neon light strips running up the megatower
+  for (const sx of [-0.205, 0.205] as const) {
+    for (const sz of [-0.145, 0.145] as const) {
+      addBox(g, p.unitBox, ownerMats.roofHighlight, 0.03, 0.39, 0.03, sx, 0.565, sz, false);
+    }
+  }
+
+  // Front & back panoramic cyber-cyan window bands + neon entrance holo-gate
+  for (const side of [-1, 1] as const) {
+    const zWing = side * 0.16;
+    for (const rowY of [0.16, 0.27] as const) {
+      addBox(g, p.unitBox, p.matCyberWindow, 0.22, 0.032, 0.01, -0.22, rowY, zWing, false);
+      addBox(g, p.unitBox, p.matCyberWindow, 0.22, 0.032, 0.01, 0.22, rowY, zWing, false);
+    }
+    addBox(g, p.unitBox, ownerMats.roofHighlight, 0.18, 0.12, 0.014, 0, 0.135, zWing + side * 0.004, false);
+    addBox(g, p.unitBox, p.matCyberWindow, 0.12, 0.08, 0.016, 0, 0.125, zWing + side * 0.008, false);
+
+    const zTower = side * 0.145;
+    for (const rowY of [0.45, 0.55, 0.65] as const) {
+      addBox(g, p.unitBox, p.matCyberWindow, 0.3, 0.034, 0.01, 0, rowY, zTower, false);
+    }
+  }
+
+  // Angular stepped cyber prism spire + glowing owner-colored holo-crystal crown
+  const roof = new THREE.Mesh(p.hotelPyramid, ownerMats.roofMain);
+  roof.rotation.y = Math.PI / 4;
+  roof.scale.set(0.42, 0.36, 0.3);
+  roof.position.y = 0.855;
+  roof.castShadow = true;
+  g.add(roof);
+
+  const spire = new THREE.Mesh(p.unitCyl, p.matCyberCyan);
+  spire.scale.set(0.016, 0.15, 0.016);
+  spire.position.y = 1.01;
+  g.add(spire);
+
+  const star = new THREE.Mesh(p.starOcta, ownerMats.roofHighlight);
+  star.position.y = 1.12;
+  star.scale.set(1.05, 1.5, 1.05);
+  star.userData.spinAura = true;
+  g.add(star);
+
+  return g;
+}
+
 /**
  * Builds a stylized owner-colored 3D house cluster (1–4) or luxury hotel (5) centered at (0,0,0).
  */
 export function createBuildingGroup(
   level: BuildingLevel,
-  ownerHex: string
+  ownerHex: string,
+  mapId: MapId = 'tropical'
 ): THREE.Group {
   const p = getPool();
   const root = new THREE.Group();
+  const isCyber = mapId === 'cyberpunk';
   root.userData.buildingLevel = level;
   root.userData.ownerHex = ownerHex || '#ffb703';
+  root.userData.mapId = mapId;
 
-  const ownerMats = createOwnerMaterials(p, ownerHex || '#ffb703');
+  const ownerMats = createOwnerMaterials(p, ownerHex || '#ffb703', isCyber);
+
+  if (isCyber) {
+    if (level === 1) {
+      root.add(buildCyberPod(p, 0.34, 0.28, 0.28, ownerMats, { stories: 1, withAntenna: true }));
+    } else if (level === 2) {
+      const c1 = buildCyberPod(p, 0.28, 0.26, 0.26, ownerMats, { stories: 1, withAntenna: true });
+      c1.position.x = -0.2;
+      const c2 = buildCyberPod(p, 0.28, 0.34, 0.26, ownerMats, { stories: 2, withAntenna: false });
+      c2.position.x = 0.2;
+      root.add(c1, c2);
+    } else if (level === 3) {
+      const c1 = buildCyberPod(p, 0.23, 0.27, 0.25, ownerMats, { stories: 1 });
+      c1.position.x = -0.28;
+      const c2 = buildCyberPod(p, 0.26, 0.42, 0.27, ownerMats, { stories: 2, withAntenna: true });
+      c2.position.x = 0;
+      const c3 = buildCyberPod(p, 0.23, 0.31, 0.25, ownerMats, { stories: 1 });
+      c3.position.x = 0.28;
+      root.add(c1, c2, c3);
+    } else if (level === 4) {
+      const specs = [
+        { x: -0.33, h: 0.28, stories: 1, ant: false },
+        { x: -0.11, h: 0.44, stories: 2, ant: true },
+        { x: 0.11, h: 0.38, stories: 2, ant: false },
+        { x: 0.33, h: 0.3, stories: 1, ant: false },
+      ] as const;
+      for (const s of specs) {
+        const c = buildCyberPod(p, 0.2, s.h, 0.25, ownerMats, {
+          stories: s.stories,
+          withAntenna: s.ant,
+        });
+        c.position.x = s.x;
+        root.add(c);
+      }
+    } else {
+      const hotel = buildCyberHotel(p, ownerMats);
+      hotel.scale.setScalar(1.06);
+      root.add(hotel);
+    }
+    return root;
+  }
 
   if (level === 1) {
     const c = buildCottage(
@@ -611,6 +828,7 @@ export function createBuildingManager(
   group.name = 'buildings';
 
   const slots = new Map<number, BuildingSlot>();
+  const mapId: MapId = opts.mapId === 'cyberpunk' ? 'cyberpunk' : 'tropical';
   let onPop = opts.onPop;
   let initialized = false;
 
@@ -650,7 +868,7 @@ export function createBuildingManager(
       removeSlot(i);
 
       const layout = getTileLayout(i);
-      const mesh = createBuildingGroup(level, ownerHex);
+      const mesh = createBuildingGroup(level, ownerHex, mapId);
       mesh.position.set(layout.buildingAnchor.x, COLOR_BAR_HEIGHT, layout.buildingAnchor.z);
       // Local +Z faces outward from center so width (+X) aligns along tile edge.
       mesh.rotation.y = Math.atan2(-layout.inward.x, -layout.inward.z);

@@ -7,19 +7,23 @@ import {
   Copy,
   Crown,
   LogOut,
+  Map as MapIcon,
+  Monitor,
   Play,
   QrCode,
   Settings2,
   Share2,
   Shirt,
+  Smartphone,
   UserPlus,
   Wifi,
   X,
 } from 'lucide-react';
-import type { AvatarConfig, GameRules, RoomState } from '@shared/types';
+import type { AvatarConfig, GameRules, MapId, RoomState } from '@shared/types';
 import { createRandomAvatar, getRingColor } from '@shared/cosmetics.js';
 import type { TransportMode } from '../transport/types';
 import { AudioControls } from './AudioControls';
+import type { LayoutMode } from './HomeScreen';
 import { MascotAvatar } from './MascotAvatar';
 import { QrCodeBox } from './QrCodeBox';
 import { copyTextSafe } from './RoomShareModal';
@@ -30,6 +34,8 @@ export interface LobbyScreenProps {
   myPlayerId: string;
   mode: TransportMode;
   lanUrls: string[];
+  layoutMode: LayoutMode;
+  onToggleLayoutMode: () => void;
   onOpenWardrobe: () => void;
   onAddBot: () => void;
   onAddLocalPlayer?: (player: { name: string; avatar: AvatarConfig }) => void;
@@ -56,6 +62,8 @@ export function LobbyScreen({
   myPlayerId,
   mode,
   lanUrls,
+  layoutMode,
+  onToggleLayoutMode,
   onOpenWardrobe,
   onAddBot,
   onAddLocalPlayer,
@@ -74,6 +82,7 @@ export function LobbyScreen({
   const isHost = room.hostId === myPlayerId || mode === 'local';
   const players = room.lobbyPlayers;
   const canStart = isHost && players.length >= 2;
+  const currentMap: MapId = room.rules.mapId === 'cyberpunk' ? 'cyberpunk' : 'tropical';
   const turnSeconds = room.rules.turnSeconds ?? 25;
   const isDefaultRules =
     !room.rules.fastStart && turnSeconds === 25 && room.rules.auctionSeconds === 12;
@@ -139,10 +148,34 @@ export function LobbyScreen({
             Phòng chờ
             <span className="mp-mode-tag">{modeLabel}</span>
           </h2>
-          <AudioControls compact />
+          <div className="mp-top-tools">
+            <button
+              type="button"
+              className={`mp-orient-pill ${layoutMode === 'landscape' ? 'is-landscape' : ''}`}
+              onClick={() => {
+                soundEngine.play('click');
+                onToggleLayoutMode();
+              }}
+              title={
+                layoutMode === 'landscape'
+                  ? 'Chuyển sang màn hình Dọc'
+                  : 'Chuyển sang màn hình Ngang'
+              }
+            >
+              {layoutMode === 'landscape' ? (
+                <Monitor size={13} strokeWidth={2.6} />
+              ) : (
+                <Smartphone size={13} strokeWidth={2.6} />
+              )}
+              <span>{layoutMode === 'landscape' ? 'Ngang' : 'Dọc'}</span>
+            </button>
+            <AudioControls compact />
+          </div>
         </header>
 
-        <section className="mp-room-card">
+        <div className="mp-lobby-grid">
+          <div className="mp-lobby-col mp-lobby-col--left">
+            <section className="mp-room-card">
           <div className="mp-room-card__top">
             <div className="mp-room-code-block">
               <div className="mp-room-code-label">Mã phòng</div>
@@ -208,9 +241,64 @@ export function LobbyScreen({
                 : 'Chế độ đấu Offline với AI Bot. Bạn có thể thêm hoặc bớt Bot trước khi bắt đầu.'}
             </div>
           )}
-        </section>
+            </section>
 
-        <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {/* Map Selector Card in Lobby (Host switches live, Guests see synced badge) */}
+            <section className="mp-lobby-map-card" aria-label="Chọn bản đồ trận đấu">
+              <div className="mp-lobby-map-head">
+                <span className="mp-lobby-map-title">
+                  <MapIcon size={15} strokeWidth={2.6} />
+                  Bản đồ 3D
+                </span>
+                <span className="mp-lobby-map-note">
+                  {isHost ? 'Chủ phòng chọn' : 'Đồng bộ từ chủ phòng'}
+                </span>
+              </div>
+              <div className="mp-map-pills">
+                <button
+                  type="button"
+                  className={`mp-map-pill mp-map-pill--tropical ${
+                    currentMap === 'tropical' ? 'is-active' : ''
+                  }`}
+                  disabled={!isHost}
+                  onClick={() => {
+                    if (!isHost || currentMap === 'tropical') return;
+                    soundEngine.play('click');
+                    onUpdateRules({ mapId: 'tropical' });
+                  }}
+                  aria-pressed={currentMap === 'tropical'}
+                >
+                  <span className="mp-map-pill__icon">🏝️</span>
+                  <span className="mp-map-pill__meta">
+                    <span className="mp-map-pill__title">Đảo Nhiệt Đới</span>
+                    <span className="mp-map-pill__sub">Biển xanh • Nắng vàng</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`mp-map-pill mp-map-pill--cyber ${
+                    currentMap === 'cyberpunk' ? 'is-active' : ''
+                  }`}
+                  disabled={!isHost}
+                  onClick={() => {
+                    if (!isHost || currentMap === 'cyberpunk') return;
+                    soundEngine.play('click');
+                    onUpdateRules({ mapId: 'cyberpunk' });
+                  }}
+                  aria-pressed={currentMap === 'cyberpunk'}
+                >
+                  <span className="mp-map-pill__icon">🌆</span>
+                  <span className="mp-map-pill__meta">
+                    <span className="mp-map-pill__title">Cyberpunk 2099</span>
+                    <span className="mp-map-pill__sub">Thành phố Neon 3D</span>
+                  </span>
+                </button>
+              </div>
+            </section>
+          </div>
+
+          <div className="mp-lobby-col mp-lobby-col--right">
+            <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="mp-section-head">
             <h3 className="mp-section-title">Danh sách người chơi</h3>
             <span className="mp-count-pill mp-num">{players.length}/6</span>
@@ -428,6 +516,8 @@ export function LobbyScreen({
             </div>
           )}
         </section>
+          </div>
+        </div>
       </div>
 
       <footer className="mp-lobby-foot">

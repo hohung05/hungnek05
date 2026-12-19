@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { ArrowLeftRight, Bot, Briefcase, Grid2x2, ScrollText, Share2, WifiOff } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Bot,
+  Briefcase,
+  Grid2x2,
+  Monitor,
+  ScrollText,
+  Share2,
+  Smartphone,
+  WifiOff,
+} from 'lucide-react';
 import type {
   AvatarConfig,
   ChatMessage,
@@ -8,6 +18,7 @@ import type {
   GameEvent,
   GameRules,
   GameState,
+  MapId,
   RoomState,
   TileGroup,
 } from '@shared/types';
@@ -30,7 +41,7 @@ import { soundEngine } from './audio/soundEngine';
 import { AudioControls } from './components/AudioControls';
 import { MascotAvatar } from './components/MascotAvatar';
 import { WardrobeModal } from './components/WardrobeModal';
-import { HomeScreen } from './components/HomeScreen';
+import { HomeScreen, type LayoutMode } from './components/HomeScreen';
 import { LobbyScreen } from './components/LobbyScreen';
 import { RoomShareModal } from './components/RoomShareModal';
 import { PortfolioSheet } from './components/PortfolioSheet';
@@ -46,6 +57,8 @@ import { VictoryModal } from './components/VictoryModal';
 const PROFILE_KEY = 'mochipoly_profile_v1';
 const PID_KEY = 'mochipoly_pid_v1';
 const SESSION_KEY = 'mochipoly_session_v1';
+const MAP_KEY = 'mochipoly_map_v1';
+const LAYOUT_KEY = 'mochipoly_layout_v1';
 
 interface PlayerProfile {
   name: string;
@@ -116,6 +129,40 @@ function saveProfile(profile: PlayerProfile): void {
     window.localStorage.setItem(PROFILE_KEY, JSON.stringify(profile));
   } catch {
     // Ignore quota errors
+  }
+}
+
+function loadPreferredMap(): MapId {
+  try {
+    const raw = window.localStorage.getItem(MAP_KEY);
+    return raw === 'cyberpunk' ? 'cyberpunk' : 'tropical';
+  } catch {
+    return 'tropical';
+  }
+}
+
+function savePreferredMap(mapId: MapId): void {
+  try {
+    window.localStorage.setItem(MAP_KEY, mapId);
+  } catch {
+    // Ignore
+  }
+}
+
+function loadLayoutMode(): LayoutMode {
+  try {
+    const raw = window.localStorage.getItem(LAYOUT_KEY);
+    return raw === 'landscape' ? 'landscape' : 'portrait';
+  } catch {
+    return 'portrait';
+  }
+}
+
+function saveLayoutMode(mode: LayoutMode): void {
+  try {
+    window.localStorage.setItem(LAYOUT_KEY, mode);
+  } catch {
+    // Ignore
   }
 }
 
@@ -203,6 +250,12 @@ function getPlayerGroupDots(game: GameState, playerId: string): Array<{ group: T
 export function App() {
   const [myPlayerId] = useState<string>(() => loadPlayerId());
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
+  const [preferredMap, setPreferredMap] = useState<MapId>(() => loadPreferredMap());
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(() => loadLayoutMode());
+  const [windowSize, setWindowSize] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 390,
+    h: typeof window !== 'undefined' ? window.innerHeight : 844,
+  }));
   const [inviteCode, setInviteCode] = useState<string | null>(() => readRoomFromUrl());
 
   const [backendAvailable, setBackendAvailable] = useState(false);
@@ -408,6 +461,63 @@ export function App() {
     },
     [clearAnimState, disposeTransport, myPlayerId, pushToast]
   );
+
+  // Track viewport size for automatic 90° software landscape rotation on portrait-locked phones
+  useEffect(() => {
+    const onResize = () => {
+      setWindowSize({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+
+  const activeMapId: MapId =
+    room?.game?.rules.mapId === 'cyberpunk' || room?.rules.mapId === 'cyberpunk'
+      ? 'cyberpunk'
+      : room
+        ? 'tropical'
+        : preferredMap;
+
+  const rotated90 = layoutMode === 'landscape' && windowSize.w < windowSize.h;
+
+  // Gently pair default map BGM (island <-> cyberpunk) without overriding custom tracks (sunny/starlight)
+  useEffect(() => {
+    const curTrack = soundEngine.getSettings().track;
+    if (activeMapId === 'cyberpunk' && curTrack === 'island') {
+      soundEngine.setTrack('cyberpunk');
+    } else if (activeMapId === 'tropical' && curTrack === 'cyberpunk') {
+      soundEngine.setTrack('island');
+    }
+  }, [activeMapId]);
+
+  const handleSelectPreferredMap = useCallback((nextMap: MapId) => {
+    setPreferredMap(nextMap);
+    savePreferredMap(nextMap);
+  }, []);
+
+  const handleToggleLayoutMode = useCallback(() => {
+    setLayoutMode((prev) => {
+      const next: LayoutMode = prev === 'landscape' ? 'portrait' : 'landscape';
+      saveLayoutMode(next);
+      try {
+        const orient = window.screen?.orientation as
+          | (ScreenOrientation & { lock?: (orientation: string) => Promise<void> })
+          | undefined;
+        if (orient && typeof orient.lock === 'function') {
+          void orient.lock(next === 'landscape' ? 'landscape' : 'portrait').catch(() => {
+            // Silently fall back to CSS rotated90 landscape stage when lock is unsupported
+          });
+        }
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
 
   // Unlock Web Audio on first user gesture
   useEffect(() => {
@@ -706,11 +816,14 @@ export function App() {
     setBusy(true);
     const mode = backendAvailable ? onlineMode : 'peer';
     const t = mountTransport(mode);
-    const res = await t.createRoom({
-      playerId: myPlayerId,
-      name: profile.name,
-      avatar: profile.avatar,
-    });
+    const res = await t.createRoom(
+      {
+        playerId: myPlayerId,
+        name: profile.name,
+        avatar: profile.avatar,
+      },
+      { rules: { mapId: preferredMap } }
+    );
     setBusy(false);
     if (res.ok && res.code) {
       saveSession({ code: res.code, mode });
@@ -753,7 +866,7 @@ export function App() {
     const t = mountTransport('local');
     const res = await t.createRoom(
       { playerId: myPlayerId, name: profile.name, avatar: profile.avatar },
-      { passAndPlay: false }
+      { passAndPlay: false, rules: { mapId: preferredMap } }
     );
     setBusy(false);
     if (res.ok) {
@@ -774,7 +887,7 @@ export function App() {
     const t = mountTransport('local');
     const res = await t.createRoom(
       { playerId: myPlayerId, name: profile.name, avatar: profile.avatar },
-      { passAndPlay: true }
+      { passAndPlay: true, rules: { mapId: preferredMap } }
     );
     setBusy(false);
     if (res.ok) {
@@ -963,12 +1076,24 @@ export function App() {
       : 'mp-dot--warn';
 
   return (
-    <div className="app-backdrop">
-      <div className="phone-shell">
+    <div
+      className="app-backdrop"
+      data-layout={layoutMode}
+      data-rotated={rotated90 ? 'true' : 'false'}
+      data-map={activeMapId}
+    >
+      <div
+        className="phone-shell"
+        data-layout={layoutMode}
+        data-rotated={rotated90 ? 'true' : 'false'}
+        data-map={activeMapId}
+      >
         {!room ? (
           <HomeScreen
             name={profile.name}
             avatar={profile.avatar}
+            mapId={preferredMap}
+            layoutMode={layoutMode}
             onlineMode={onlineMode}
             backendAvailable={backendAvailable}
             backendChecked={backendChecked}
@@ -976,6 +1101,8 @@ export function App() {
             busy={busy}
             error={homeError}
             hidePreview={wardrobeOpen}
+            onSelectMap={handleSelectPreferredMap}
+            onToggleLayoutMode={handleToggleLayoutMode}
             onClearError={() => setHomeError(null)}
             onToggleOnlineMode={() =>
               setOnlineMode((m) => (m === 'socket' ? 'peer' : 'socket'))
@@ -996,6 +1123,8 @@ export function App() {
             myPlayerId={myPlayerId}
             mode={activeMode}
             lanUrls={lanUrls}
+            layoutMode={layoutMode}
+            onToggleLayoutMode={handleToggleLayoutMode}
             onOpenWardrobe={() => setWardrobeOpen(true)}
             onAddBot={() => transportRef.current?.addBot()}
             onAddLocalPlayer={
@@ -1022,6 +1151,9 @@ export function App() {
                 myPlayerId={effectivePlayerId}
                 isMyTurn={isMyTurn}
                 selectedTile={selectedTile}
+                mapId={activeMapId}
+                layoutMode={layoutMode}
+                rotated90={rotated90}
                 onSelectTile={(idx) => {
                   if (TILES[idx]) {
                     soundEngine.play('tileTap');
@@ -1068,6 +1200,33 @@ export function App() {
                 </div>
 
                 <div className="mp-hud-right">
+                  <button
+                    type="button"
+                    className={`mp-hud-auto-btn mp-hud-orient-btn ${
+                      layoutMode === 'landscape' ? 'is-active' : ''
+                    }`}
+                    onClick={() => {
+                      soundEngine.play('click');
+                      handleToggleLayoutMode();
+                    }}
+                    title={
+                      layoutMode === 'landscape'
+                        ? 'Đang ở chế độ Ngang — Chạm để xoay Dọc'
+                        : 'Đang ở chế độ Dọc — Chạm để xoay Ngang'
+                    }
+                    aria-label={
+                      layoutMode === 'landscape'
+                        ? 'Chuyển sang màn hình dọc'
+                        : 'Chuyển sang màn hình ngang'
+                    }
+                    aria-pressed={layoutMode === 'landscape'}
+                  >
+                    {layoutMode === 'landscape' ? (
+                      <Monitor size={14} strokeWidth={2.5} />
+                    ) : (
+                      <Smartphone size={14} strokeWidth={2.5} />
+                    )}
+                  </button>
                   {effectivePlayer && !effectivePlayer.isBot && !effectivePlayer.bankrupt && (
                     <button
                       type="button"

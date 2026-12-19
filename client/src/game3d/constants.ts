@@ -25,6 +25,8 @@ export const RIM_OVERHANG = 0.38;
 export const OCEAN_LEVEL = -1.32;
 export const OCEAN_HORIZON_HEX = '#1d9cb5';
 export const OCEAN_HORIZON_COLOR = 0x1d9cb5;
+export const CYBER_HORIZON_HEX = '#0d0924';
+export const CYBER_HORIZON_COLOR = 0x0d0924;
 
 export const CAMERA_DEFAULTS = {
   vFov: 44,
@@ -379,5 +381,8 @@ export function getOverviewCameraDistance(
   const distNear = nearDelta + (nearDrop * margin * 1.04) / tanV;
   const distFar = (farRise * margin * 1.08) / tanV - nearDelta;
 
-  return Math.max(distH, distNear, distFar);
+  // In widescreen landscape (aspect > 1.15), add clean vertical breathing room so the top bar
+  // and bottom edge never clip the near (GO) or far (Airport tower) diamond corners.
+  const landscapePad = safeAspect > 1.15 ? 1.16 : 1.0;
+  return Math.max(distH, distNear * landscapePad, distFar * landscapePad);
 }

@@ -1140,15 +1140,23 @@ describe('Bot AI & RoomController sanity', () => {
     ctrl.joinPlayer({ playerId: 'h1', name: 'Host', avatar: DEFAULT_AVATAR });
     ctrl.joinPlayer({ playerId: 'h2', name: 'Guest', avatar: DEFAULT_AVATAR });
     ctrl.addBot('h1');
-    ctrl.updateRules('h1', { freeBuild: false, turnSeconds: 30 });
+    assert.equal(ctrl.getState().rules.mapId, 'tropical');
+    ctrl.updateRules('h1', { freeBuild: false, turnSeconds: 30, mapId: 'cyberpunk' });
 
     const s1 = ctrl.getState();
     assert.equal(s1.hostId, 'h1');
     assert.equal(s1.lobbyPlayers.length, 3);
     assert.equal(s1.rules.freeBuild, false);
     assert.equal(s1.rules.turnSeconds, 30);
+    assert.equal(s1.rules.mapId, 'cyberpunk');
     const rings = new Set(s1.lobbyPlayers.map((p) => p.avatar.ringColor));
     assert.equal(rings.size, 3);
+
+    // Invalid mapId falls back cleanly to 'tropical', valid 'cyberpunk' passes through createInitialGameState
+    const cyberGame = createInitialGameState(makePlayers(2), { mapId: 'cyberpunk' });
+    assert.equal(cyberGame.rules.mapId, 'cyberpunk');
+    const fallbackGame = createInitialGameState(makePlayers(2), /** @type {any} */ ({ mapId: 'invalid_map' }));
+    assert.equal(fallbackGame.rules.mapId, 'tropical');
 
     ctrl.leavePlayer('h1');
     assert.equal(ctrl.getState().hostId, 'h2');

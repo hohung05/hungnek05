@@ -282,7 +282,8 @@ export function WardrobeModal({
           </div>
         </div>
 
-        {/* Optional Player Name Input */}
+        <div className="mp-wardrobe-panel">
+          {/* Optional Player Name Input */}
         {showNameInput && (
           <div
             className="flex items-center gap-2 shrink-0"
@@ -474,6 +475,7 @@ export function WardrobeModal({
             <Check size={19} strokeWidth={3} />
             Lưu trang phục
           </button>
+        </div>
         </div>
       </div>
     </div>

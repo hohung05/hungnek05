@@ -1,4 +1,4 @@
-export type BgmTrack = 'island' | 'sunny' | 'starlight';
+export type BgmTrack = 'island' | 'sunny' | 'starlight' | 'cyberpunk';
 
 export interface AudioSettings {
   bgmEnabled: boolean;
@@ -106,7 +106,12 @@ function clamp01(val: number): number {
 }
 
 function isValidTrack(val: unknown): val is BgmTrack {
-  return val === 'island' || val === 'sunny' || val === 'starlight';
+  return (
+    val === 'island' ||
+    val === 'sunny' ||
+    val === 'starlight' ||
+    val === 'cyberpunk'
+  );
 }
 
 function loadSettings(): AudioSettings {
@@ -238,6 +243,91 @@ const ISLAND_MELODY: Record<number, MelodyEvent> = {
   120: { note: 'A5', dur: 2, vel: 0.9 },
   122: { note: 'C6', dur: 2, vel: 0.88 },
   124: { note: 'D6', dur: 2, vel: 0.94 },
+};
+
+// ============================================================================
+// Track 3: "Thành Phố Neon" — 118 BPM, 4/4, A Minor Synthwave, 8-bar (128 steps)
+// Retro-futuristic driving synth bass + sparkling neon arpeggio + lush synth pads
+// + soft crisp electronic kick/snare/hi-hat groove.
+// ============================================================================
+const CYBER_BPM = 118;
+const CYBER_STEP_SEC = 60 / CYBER_BPM / 4; // 16th note
+const CYBER_TOTAL_STEPS = 128;
+
+const CYBER_BASS_ROOTS = ['A1', 'F1', 'C2', 'G1', 'A1', 'F1', 'D2', 'E2'] as const;
+const CYBER_BASS_OCT = ['A2', 'F2', 'C3', 'G2', 'A2', 'F2', 'D3', 'E3'] as const;
+
+const CYBER_CHORDS: string[][] = [
+  ['A3', 'C4', 'E4', 'G4'], // Bar 0: Am7
+  ['F3', 'A3', 'C4', 'E4'], // Bar 1: Fmaj7
+  ['C4', 'E4', 'G4', 'B4'], // Bar 2: Cmaj7
+  ['G3', 'B3', 'D4', 'F#4'], // Bar 3: Gmaj7
+  ['A3', 'C4', 'E4', 'B4'], // Bar 4: Am9
+  ['F3', 'A3', 'C4', 'G4'], // Bar 5: Fmaj9
+  ['D4', 'F4', 'A4', 'C5'], // Bar 6: Dm7
+  ['E3', 'G#3', 'B3', 'D4'], // Bar 7: E7 (dramatic cyber turnaround)
+];
+
+const CYBER_ARP_NOTES: string[][] = [
+  ['A4', 'C5', 'E5', 'G5'],
+  ['F4', 'A4', 'C5', 'E5'],
+  ['C5', 'E5', 'G5', 'B5'],
+  ['G4', 'B4', 'D5', 'G5'],
+  ['A4', 'E5', 'B5', 'C6'],
+  ['F4', 'C5', 'G5', 'A5'],
+  ['D5', 'F5', 'A5', 'C6'],
+  ['E5', 'G#5', 'B5', 'E6'],
+];
+
+const CYBER_LEAD: Record<number, MelodyEvent> = {
+  // Bar 0 (Am7)
+  0: { note: 'E5', dur: 3, vel: 0.92 },
+  4: { note: 'A5', dur: 2, vel: 0.95 },
+  6: { note: 'G5', dur: 2, vel: 0.84 },
+  8: { note: 'E5', dur: 3, vel: 0.9 },
+  12: { note: 'C5', dur: 2, vel: 0.82 },
+  14: { note: 'D5', dur: 2, vel: 0.85 },
+  // Bar 1 (Fmaj7)
+  16: { note: 'E5', dur: 4, vel: 0.94 },
+  22: { note: 'C5', dur: 2, vel: 0.82 },
+  24: { note: 'A4', dur: 4, vel: 0.88 },
+  // Bar 2 (Cmaj7)
+  32: { note: 'G5', dur: 3, vel: 0.96 },
+  36: { note: 'E5', dur: 2, vel: 0.86 },
+  38: { note: 'D5', dur: 2, vel: 0.82 },
+  40: { note: 'C5', dur: 3, vel: 0.9 },
+  44: { note: 'E5', dur: 2, vel: 0.86 },
+  46: { note: 'G5', dur: 2, vel: 0.92 },
+  // Bar 3 (Gmaj7)
+  48: { note: 'B5', dur: 4, vel: 0.98 },
+  54: { note: 'G5', dur: 2, vel: 0.86 },
+  56: { note: 'D5', dur: 4, vel: 0.88 },
+  // Bar 4 (Am9) — electric synth climb
+  64: { note: 'A5', dur: 2, vel: 0.96 },
+  66: { note: 'B5', dur: 2, vel: 0.9 },
+  68: { note: 'C6', dur: 3, vel: 1.0 },
+  72: { note: 'B5', dur: 2, vel: 0.88 },
+  74: { note: 'A5', dur: 2, vel: 0.86 },
+  76: { note: 'E5', dur: 3, vel: 0.9 },
+  // Bar 5 (Fmaj9)
+  80: { note: 'G5', dur: 3, vel: 0.94 },
+  84: { note: 'A5', dur: 2, vel: 0.92 },
+  86: { note: 'G5', dur: 2, vel: 0.84 },
+  88: { note: 'E5', dur: 4, vel: 0.88 },
+  // Bar 6 (Dm7)
+  96: { note: 'F5', dur: 2, vel: 0.94 },
+  98: { note: 'A5', dur: 2, vel: 0.9 },
+  100: { note: 'C6', dur: 3, vel: 0.98 },
+  104: { note: 'A5', dur: 2, vel: 0.88 },
+  106: { note: 'F5', dur: 2, vel: 0.84 },
+  108: { note: 'D5', dur: 3, vel: 0.86 },
+  // Bar 7 (E7 turnaround)
+  112: { note: 'E5', dur: 2, vel: 0.92 },
+  114: { note: 'G#5', dur: 2, vel: 0.9 },
+  116: { note: 'B5', dur: 3, vel: 0.98 },
+  120: { note: 'E6', dur: 3, vel: 1.0 },
+  124: { note: 'B5', dur: 2, vel: 0.86 },
+  126: { note: 'G#5', dur: 2, vel: 0.84 },
 };
 
 // ============================================================================
@@ -671,6 +761,10 @@ class SoundEngine {
         this.scheduleSunnyStep(this.currentStep, this.nextNoteTime);
         this.nextNoteTime += SUNNY_STEP_SEC;
         this.currentStep = (this.currentStep + 1) % SUNNY_TOTAL_STEPS;
+      } else if (this.settings.track === 'cyberpunk') {
+        this.scheduleCyberpunkStep(this.currentStep, this.nextNoteTime);
+        this.nextNoteTime += CYBER_STEP_SEC;
+        this.currentStep = (this.currentStep + 1) % CYBER_TOTAL_STEPS;
       } else {
         this.scheduleStarlightStep(this.currentStep, this.nextNoteTime);
         this.nextNoteTime += STAR_STEP_SEC;
@@ -815,6 +909,114 @@ class SoundEngine {
     if (mel) {
       this.playMusicBox(this.bgmGain, n(mel.note), time, mel.dur * STAR_STEP_SEC + 0.18, (mel.vel ?? 0.85) * 0.18);
     }
+  }
+
+  private scheduleCyberpunkStep(step: number, time: number): void {
+    if (!this.ctx || !this.bgmGain) return;
+    const bar = Math.floor(step / 16);
+    const inBar = step % 16;
+
+    // 1. Driving 8th-note synthwave octave bassline (low-pass filtered sawtooth)
+    if (inBar % 2 === 0) {
+      const useOct = inBar % 4 === 2;
+      const bassNote = useOct ? CYBER_BASS_OCT[bar] : CYBER_BASS_ROOTS[bar];
+      this.playCyberBass(
+        this.bgmGain,
+        n(bassNote),
+        time,
+        CYBER_STEP_SEC * 1.75,
+        useOct ? 0.13 : 0.18
+      );
+    }
+
+    // 2. Shimmering 16th-note neon synth arpeggio (gentle stereo shimmer)
+    const arpPool = CYBER_ARP_NOTES[bar];
+    const arpNote = arpPool[(inBar % 4 + (inBar >= 8 ? 1 : 0)) % arpPool.length];
+    if (inBar % 2 === 1 || inBar === 0 || inBar === 8) {
+      this.playTone(
+        this.bgmGain,
+        'triangle',
+        n(arpNote),
+        n(arpNote),
+        time,
+        CYBER_STEP_SEC * 1.4,
+        0.055,
+        0.004,
+        inBar % 4 < 2 ? -0.22 : 0.22
+      );
+    }
+
+    // 3. Lush retro-neon pad chord swell on bar downbeat & beat 3
+    if (inBar === 0 || inBar === 8) {
+      const chord = CYBER_CHORDS[bar];
+      const dur = CYBER_STEP_SEC * 7.6;
+      const gain = inBar === 0 ? 0.036 : 0.026;
+      chord.forEach((noteName) => {
+        this.playTone(
+          this.bgmGain!,
+          'sine',
+          n(noteName),
+          n(noteName),
+          time,
+          dur,
+          gain,
+          0.08
+        );
+      });
+    }
+
+    // 4. Bright neon cyber lead melody
+    const mel = CYBER_LEAD[step];
+    if (mel) {
+      const freq = n(mel.note);
+      const dur = mel.dur * CYBER_STEP_SEC * 1.08;
+      const peak = (mel.vel ?? 0.9) * 0.125;
+      const pan = bar % 2 === 0 ? 0.12 : -0.12;
+      this.playTone(this.bgmGain, 'sawtooth', freq, freq, time, dur, peak * 0.42, 0.01, pan);
+      this.playTone(this.bgmGain, 'triangle', freq * 1.003, freq * 1.003, time, dur, peak * 0.72, 0.008, -pan);
+    }
+
+    // 5. Four-on-the-floor electronic kick + retro gated snare + crisp hi-hat
+    if (inBar === 0 || inBar === 4 || inBar === 8 || inBar === 12) {
+      this.playTone(this.bgmGain, 'sine', 132, 42, time, 0.11, 0.19, 0.002);
+    }
+    if (inBar === 4 || inBar === 12) {
+      this.playNoiseBurst(this.bgmGain, time, 0.085, 2400, 0.9, 0.055, 'bandpass');
+      this.playTone(this.bgmGain, 'triangle', 210, 115, time, 0.06, 0.055, 0.002);
+    }
+    if (inBar % 2 === 0) {
+      const accent = inBar % 4 === 2 ? 0.032 : 0.016;
+      this.playNoiseBurst(this.bgmGain, time, 0.022, 8600, 2.2, accent, 'highpass');
+    }
+  }
+
+  private playCyberBass(
+    dest: AudioNode,
+    freq: number,
+    time: number,
+    dur: number,
+    peak: number
+  ): void {
+    if (!this.ctx || peak <= 0.0001) return;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(Math.max(28, freq), time);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(780, time);
+    filter.frequency.exponentialRampToValueAtTime(220, time + Math.max(0.04, dur));
+    filter.Q.setValueAtTime(2.2, time);
+
+    gain.gain.setValueAtTime(0.0001, time);
+    gain.gain.linearRampToValueAtTime(peak, time + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, time + Math.max(0.04, dur));
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(dest);
+    osc.start(time);
+    osc.stop(time + dur + 0.03);
   }
 
   // ---------- Instrument Primitives ----------

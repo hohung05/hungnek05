@@ -73,6 +73,8 @@ function sanitizeRules(partial, current = DEFAULT_RULES) {
     Number.isFinite(rawTurnSec) && rawTurnSec >= 10 && rawTurnSec <= 60
       ? Math.round(rawTurnSec)
       : current.turnSeconds ?? DEFAULT_RULES.turnSeconds;
+  const rawMapId = src.mapId !== undefined ? src.mapId : current.mapId;
+  const mapId = rawMapId === 'cyberpunk' ? 'cyberpunk' : 'tropical';
   return {
     freeBuild:
       src.freeBuild !== undefined
@@ -82,6 +84,7 @@ function sanitizeRules(partial, current = DEFAULT_RULES) {
       src.fastStart !== undefined ? Boolean(src.fastStart) : current.fastStart,
     auctionSeconds,
     turnSeconds,
+    mapId,
   };
 }
 
